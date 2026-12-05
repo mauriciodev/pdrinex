@@ -85,6 +85,8 @@ Always benchmark **Release** builds. Toolchain available: g++, cmake (≥3.20), 
   values equal within float tolerance, same epochs). Add new reference files to `test_data/` only if
   small; large files go in a gitignored directory.
 - Use `pytest`. Tests must not depend on network access.
+- Every change ships with at least one **new unit test** covering it (a new behavior, a bug fix, or
+  a smoke test proving a moved/refactored component still builds, imports and runs).
 - Performance: report wall time and peak RSS for `test_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx`
   before/after any change to the hot path. Don't claim a speedup without numbers.
   Baseline (pure Python `readRinexObs`, Dec 2026): ~1.0 s on that file.
