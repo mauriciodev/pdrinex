@@ -5,22 +5,41 @@
 ```
 pdrinex.read_obs(path, engine="auto")        (src/pdrinex/__init__.py)
    ├── engine "auto"/"cpp" ── _core.read_obs_columns ──▶ NumPy columns ──▶ _frames.obs_frame
-   └── engine "python" (or no extension) ── _pure.readRinexObs
+   └── engine "python" (or no extension) ── _pure.read_obs
 
 pdrinex.read_nav(path, engine="auto")
    ├── "auto"/"cpp" ── _core.read_rinex ──▶ dict records ──▶ _frames.nav_frame
-   └── "python" ── _pure.readRinexNav
+   └── "python" ── _pure.read_nav
 
-pdrinex.read_sp3(path) ── _pure.readSP3     (no C++ SP3 reader yet)
+pdrinex.read_sp3(path) ── _pure.read_sp3     (no C++ SP3 reader yet)
 ```
 
 - `engine="auto"` uses the C++ core and falls back to `_pure` only when the extension is not
   installed; `engine="cpp"` raises instead of falling back.
-- The two engines give identical OBS DataFrames on the RINEX 3 fixture and on the full RJNI daily
-  file (1,788,002 rows), except epoch resolution: `datetime64[ns]` (C++) vs `datetime64[us]`
-  (Python, which rounds seconds to 6 decimals). Tested in `tests/test_api.py`.
+- Both engines read RINEX 2 and 3 OBS and NAV and give identical OBS DataFrames and `attrs`
+  (fixtures and the full RJNI days, RINEX 2: 1,309,997 rows, RINEX 3: 1,788,002 rows), except
+  epoch resolution: `datetime64[ns]` (C++) vs `datetime64[us]` (Python, rounded to the
+  microsecond). Tested in `tests/test_api.py` and `tests/test_pure.py`.
 - NAV: C++ gives floats (NaN for blank fields); `_pure` keeps strings ('' for blank fields).
-- C++ only: RINEX 2 OBS and NAV, `attrs["obs_types"]`, `attrs["rinex_version"]`.
+- Python only: RINEX 4 NAV record headers (`> EPH` records read, `> STO/EOP/ION` skipped).
+
+### `_pure` layout (shared pieces)
+
+`_pure.py` is the correctness reference, so it is written for clarity, cutting every value by
+fixed column. Pieces are shared across versions, so a new version only adds what differs:
+
+| Piece | Used by |
+|-------|---------|
+| `read_header` (same dict as the C++ header) | all versions, OBS and NAV |
+| `_make_time`, `_full_year`, `_normalize_sat`, `_int`/`_float` (errors with line numbers) | all |
+| `_ObsColumns.add_values` (16-col fields, blanks skipped) | OBS 2 and 3/4 |
+| `_obs_rnx3` | OBS 3 and 4 (same record layout) |
+| `_obs_rnx2` (sat list on epoch lines, 5 values per 80-col line) | OBS 2 |
+| `_nav_fields` (19-col fields) | NAV 2 and 3/4 |
+| `_nav_rnx3` (+ RINEX 4 `>` record headers), `_nav_rnx2` | NAV |
+
+Errors are `RinexError(ValueError)` with the line number. The legacy `pdrinex` class wraps
+these functions.
 
 ### `_core.read_obs_columns` (used by `read_obs`)
 

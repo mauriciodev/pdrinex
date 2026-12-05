@@ -13,6 +13,7 @@ from typing import Literal
 
 import pandas as pd
 
+from . import _pure
 from ._pure import pdrinex
 
 try:
@@ -43,7 +44,7 @@ def _use_cpp(engine: Engine) -> bool:
 
 
 def read_obs(path: str | PathLike[str], *, engine: Engine = "auto") -> pd.DataFrame:
-    """Read a RINEX observation file (C++ engine: RINEX 2 and 3; Python engine: RINEX 3).
+    """Read a RINEX 2 or 3 observation file (RINEX 4 OBS uses the RINEX 3 layout).
 
     Returns a long-format DataFrame with one row per non-blank observation and columns
     ``observable`` (float), ``observableid``, ``satellite`` and ``epoch``. The header lines
@@ -54,14 +55,11 @@ def read_obs(path: str | PathLike[str], *, engine: Engine = "auto") -> pd.DataFr
         from ._frames import obs_frame
 
         return obs_frame(_core.read_obs_columns(fspath(path)))
-    df, header, pos = pdrinex().readRinexObs(path)
-    df.attrs["header"] = header
-    df.attrs["approx_position"] = pos
-    return df
+    return _pure.read_obs(path)
 
 
 def read_nav(path: str | PathLike[str], *, engine: Engine = "auto") -> pd.DataFrame:
-    """Read a RINEX navigation file (C++ engine: RINEX 2 and 3; Python engine: RINEX 3).
+    """Read a RINEX 2 or 3 navigation file (Python engine: also RINEX 4 ephemerides).
 
     Returns a DataFrame with columns ``ephemeris`` (the record's broadcast values in file
     order), ``satellite`` and ``epoch``. With the C++ engine the values are floats (NaN for
@@ -75,9 +73,7 @@ def read_nav(path: str | PathLike[str], *, engine: Engine = "auto") -> pd.DataFr
         if data["type"] != "nav":
             raise ValueError(f"not a RINEX navigation file: {fspath(path)}")
         return nav_frame(data)
-    df, header = pdrinex().readRinexNav(path)
-    df.attrs["header"] = header
-    return df
+    return _pure.read_nav(path)
 
 
 def read_sp3(path: str | PathLike[str]) -> pd.DataFrame:
@@ -87,6 +83,6 @@ def read_sp3(path: str | PathLike[str]) -> pd.DataFrame:
     ``Z`` (m) and ``dt_s`` (clock offset, s). The header lines are in
     ``df.attrs["header"]``.
     """
-    df, header = pdrinex().readSP3(path)
+    df, header = _pure.read_sp3(path)
     df.attrs["header"] = header
     return df

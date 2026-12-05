@@ -33,8 +33,9 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [x] `uv sync` → `.venv` + `uv.lock` (commit the lock file).
 - [x] Small RINEX extracts in `tests/data/`.
 - [x] Smoke tests for the public API and for `_core` (import + read).
-- [x] C++ path checked against `_pure` on the RINEX 3 OBS fixture (exact match). `_pure` can't
-      read RINEX 2 and keeps nav values as strings, so those are checked against hand-read values.
+- [x] C++ path checked against `_pure` on the RINEX 3 OBS fixture (exact match).
+- [x] `_pure` reads RINEX 2 OBS and NAV, refactored into pieces shared with RINEX 3/4; both
+      engines match exactly on the RINEX 2 fixtures and full RJNI days (nav: as floats).
 - [x] Opt-in `network` tests on real RBMC data with a cached, checksum-pinned downloader
       (`tests/rbmc.py`, standard library only).
 
@@ -58,6 +59,9 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [ ] RINEX 4.0x OBS: same layout as 3.0x; accept version 4 headers and test with a fixture.
 - [ ] RINEX 4.0x NAV: `> EPH`, `> STO`, `> EOP`, `> ION` record headers; parse EPH records by
       message type (LNAV, CNAV, CNV2, INAV, FNAV, D1/D2, ...), whose lengths differ.
+  - Done in `_pure`: EPH records read with the RINEX 3 layout, other records skipped (synthetic
+    test). The C++ core still only skips the `>` line, so it appends ION/STO/EOP values to the
+    previous ephemeris: port the same rule.
 - [ ] Get RINEX 4 sample files (IGS/BKG publish RINEX 4 nav; check whether RBMC does) and add
       them as fixtures or pinned `network` downloads.
 
