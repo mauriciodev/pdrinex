@@ -37,7 +37,8 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 ```bash
 uv sync                               # build + install into .venv
 uv sync --reinstall-package pdrinex   # after C++ changes
-uv run pytest                         # tests
+uv run pytest                         # tests (offline)
+uv run pytest -m network              # tests on real RBMC data (downloads once, then cached)
 uv build                              # sdist + wheel
 ```
 
@@ -45,7 +46,9 @@ uv build                              # sdist + wheel
 
 - Every change ships with at least one **new unit test** covering it (a new behavior, a bug fix,
   or a smoke test proving a moved/refactored component still builds, imports and runs).
-- Tests use pytest and never need network access. Fixtures stay small.
+- Tests use pytest. Default runs never touch the network; fixtures in `tests/data/` stay small.
+  Tests needing real data are marked `network`, opt-in (`-m network`), and download through the
+  cached helper `tests/rbmc.py` (standard library only; no pooch). Test-only, not shipped.
 - Don't claim a speedup without before/after numbers (see `docs/development.md`).
 - Ask before large refactors of `_pure.py`: it is the correctness reference.
 - Keep the public Python API stable; if it changes, update `README.md` and these docs.

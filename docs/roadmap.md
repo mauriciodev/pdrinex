@@ -35,6 +35,8 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [x] Small RINEX extracts in `tests/data/`.
 - [x] Smoke tests for the public API and for `_core` (import + read).
 - [ ] C++ path checked against `_pure` on every fixture: blocked on the `_core` fixes.
+- [x] Opt-in `network` tests on real RBMC data with a cached, checksum-pinned downloader
+      (`tests/rbmc.py`, standard library only).
 
 ## 4b. Make `_core` correct (needed before it backs the public API)
 - [ ] Fix the issues listed in `architecture.md` ("Known issues in `_core`"), each with a test.
@@ -44,7 +46,8 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 ## 5. Wheels (CI)
 - [ ] cibuildwheel on GitHub Actions: manylinux x86_64/aarch64, macOS arm64/x86_64, Windows;
       Python 3.11–3.14; plus an sdist.
-- [ ] `test-command = "pytest {project}/tests"` so every wheel is tested.
+- [ ] `test-command = "pytest {project}/tests"` so every wheel is tested (offline tests only).
+- [ ] Separate scheduled job running `pytest -m network`, with `$PDRINEX_TEST_CACHE` persisted.
 - [ ] Decide pybind11 vs nanobind (nanobind: stable ABI on 3.12+ → one wheel per platform,
       slightly faster). Decide before the bindings grow.
 

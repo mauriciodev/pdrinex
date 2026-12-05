@@ -43,3 +43,6 @@ fallback_version = "0.0.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Network tests are opt-in: `uv run pytest -m network` (a later -m overrides this one).
+addopts = "-m 'not network'"
+markers = ["network: downloads real data (RBMC/IBGE); cached, see tests/rbmc.py"]

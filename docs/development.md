@@ -36,7 +36,7 @@ The sdist leaves out `test_data/`, `bnc_analyzer/` and `opencode.json`.
 
 ## Tests
 
-- `pytest`, no network access.
+- `pytest`. `uv run pytest` runs offline tests only.
 - Small fixtures live in `tests/data/`: header + first 3 epochs/records of full-size daily files
   for station RJNI, broadcast nav (BRDC) and CODE orbits for 2021-03-09. Keep them small.
   `test_data/` holds the remaining full-size files (RINEX 2 for RJNI); it is not shipped.
@@ -44,6 +44,23 @@ The sdist leaves out `test_data/`, `bnc_analyzer/` and `opencode.json`.
   imports it unconditionally, so a broken build fails the tests instead of skipping them.
 - When the C++ path replaces `_pure`, compare the two on every fixture (same rows, values equal
   within float tolerance, same epochs).
+
+### Tests on real data (RBMC)
+
+`uv run pytest -m network` runs tests on full daily files from IBGE's RBMC network.
+`tests/rbmc.py` downloads them with the standard library only:
+
+- URL layout: `https://geoftp.ibge.gov.br/informacoes_sobre_posicionamento_geodesico/rbmc/dados/<year>/<doy>/<station><doy>1.zip`.
+  A daily zip holds RINEX 2 files: Hatanaka-compressed observations (`.YYd`) and GPS/GLONASS/
+  Galileo nav (`.YYn`, `.YYg`, `.YYl`).
+- Each archive is pinned by SHA-256 in `KNOWN_ARCHIVES` (fixed days keep tests deterministic). To
+  add one, download it, run `sha256sum`, and add the entry.
+- Cache: `$PDRINEX_TEST_CACHE`, default `~/.cache/pdrinex-tests`. A cached archive is reused
+  after its checksum is verified; a corrupted one is downloaded again. Downloads go to a temp file
+  and are renamed only after the checksum matches, so an interrupted run never leaves a bad cache.
+- Use the session fixtures in `tests/conftest.py` (e.g. `rjni_2021_068`).
+- In CI, persist `$PDRINEX_TEST_CACHE` between runs (e.g. `actions/cache` keyed on `tests/rbmc.py`).
+- `tests/test_rbmc_cache.py` tests the cache logic offline through `file://` URLs.
 
 ## Performance
 
