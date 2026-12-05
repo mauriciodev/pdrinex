@@ -30,8 +30,6 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 | `bench_data/` | Gitignored; full-size files restored from history for benchmarks (`docs/development.md`). |
 | `CMakeLists.txt`, `pyproject.toml` | scikit-build-core + CMake build; version from git tags. |
 | `bnc_analyzer/` | Standalone BNC `.ppp` → xlsx script. Unrelated; leave alone unless asked. |
-| `opencode.json` | opencode config (local Ollama provider). |
-
 ## Quick commands
 
 ```bash

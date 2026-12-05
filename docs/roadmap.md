@@ -28,7 +28,7 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [x] Dependencies `numpy`, `pandas`; dev group with `pytest`.
 - [x] `license = "MIT"`, classifiers, version from git tags (setuptools-scm via scikit-build-core).
 - [x] `[tool.scikit-build]`: `wheel.packages = ["src/pdrinex"]`; `sdist.exclude` for large
-      `test_data/` files and `opencode.json`.
+      `test_data/` files.
 
 ## 4. Environment and tests
 - [x] `uv sync` → `.venv` + `uv.lock` (commit the lock file).

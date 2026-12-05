@@ -32,7 +32,7 @@ uv build           # sdist + wheel in dist/
 ```
 
 The version comes from git tags (setuptools-scm); untagged commits build as `0.0.1.devN+g<sha>`.
-The sdist leaves out `test_data/`, `bnc_analyzer/` and `opencode.json`.
+The sdist leaves out `test_data/` and `bnc_analyzer/`.
 
 ## Tests
 
