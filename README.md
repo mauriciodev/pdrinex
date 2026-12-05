@@ -45,6 +45,7 @@ text = hatanaka.decompress(crx_bytes)  # bytes or path in, RINEX text out
 Command line, like `CRX2RNX` (gzip'ed input accepted): `python -m pdrinex.hatanaka FILE.crx.gz`.
 
 ### Example notebook
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mauriciodev/pdrinex/blob/main/examples/rbmc_hatanaka.ipynb)
 [examples/rbmc_hatanaka.ipynb](examples/rbmc_hatanaka.ipynb) downloads one RBMC day in RINEX 2
 and RINEX 3, decodes and reads it with timings, and plots one satellite's pseudorange, carrier
 phase and C/N0 along the day.

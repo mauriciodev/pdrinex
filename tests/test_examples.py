@@ -26,13 +26,40 @@ def test_examples_exist():
 def test_notebook_code_compiles(path):
     nb = json.loads(path.read_text())
     for k, source in enumerate(code_cells(nb)):
-        # IPython magics (%time ..., !cmd) are not Python: drop the magic, keep the statement.
-        lines = [
-            line.split(None, 1)[1] if line.startswith("%time ") else
-            "pass" if line.startswith(("%", "!")) else line
-            for line in source.splitlines()
-        ]
-        compile("\n".join(lines), f"{path.name}[cell {k}]", "exec")
+        compile(strip_magics(source), f"{path.name}[cell {k}]", "exec")
+
+
+def strip_magics(source: str) -> str:
+    """IPython magics (%time ..., %pip ..., !cmd) are not Python: keep %time's statement,
+    replace the others by ``pass`` at the same indentation."""
+    out = []
+    for line in source.splitlines():
+        body = line.lstrip()
+        indent = line[: len(line) - len(body)]
+        if body.startswith("%time "):
+            line = indent + body.split(None, 1)[1]
+        elif body.startswith(("%", "!")):
+            line = indent + "pass"
+        out.append(line)
+    return "\n".join(out)
+
+
+def test_strip_magics():
+    src = "%time x = f()\ntry:\n    import a\nexcept ImportError:\n    %pip install a\n!ls"
+    assert strip_magics(src) == (
+        "x = f()\ntry:\n    import a\nexcept ImportError:\n    pass\npass")
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
+def test_notebook_opens_in_colab_and_installs_from_this_repo(path):
+    nb = json.loads(path.read_text())
+    homepage = "https://github.com/mauriciodev/pdrinex"
+    intro = "".join(nb["cells"][0]["source"])
+    colab = f"https://colab.research.google.com/github/mauriciodev/pdrinex/blob/main/examples/{path.name}"
+    assert f"]({colab})" in intro and "colab-badge.svg" in intro
+    code = "\n".join(code_cells(nb))
+    assert f'%pip install "pdrinex @ git+{homepage}"' in code
+    assert homepage in (Path(__file__).parent.parent / "pyproject.toml").read_text()
 
 
 @pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
