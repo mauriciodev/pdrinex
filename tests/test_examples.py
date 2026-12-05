@@ -33,12 +33,17 @@ def strip_magics(source: str) -> str:
     """IPython magics (%time ..., %pip ..., !cmd) are not Python: keep %time's statement,
     replace the others by ``pass`` at the same indentation."""
     out = []
+    continued = False  # inside a magic continued with a trailing backslash
     for line in source.splitlines():
         body = line.lstrip()
         indent = line[: len(line) - len(body)]
+        if continued:
+            continued = line.rstrip().endswith("\\")
+            continue
         if body.startswith("%time "):
             line = indent + body.split(None, 1)[1]
         elif body.startswith(("%", "!")):
+            continued = line.rstrip().endswith("\\")
             line = indent + "pass"
         out.append(line)
     return "\n".join(out)
@@ -48,6 +53,8 @@ def test_strip_magics():
     src = "%time x = f()\ntry:\n    import a\nexcept ImportError:\n    %pip install a\n!ls"
     assert strip_magics(src) == (
         "x = f()\ntry:\n    import a\nexcept ImportError:\n    pass\npass")
+    continued = "if x:\n    %pip install a \\\n        b \\\n        c\ny = 1"
+    assert strip_magics(continued) == "if x:\n    pass\ny = 1"
 
 
 @pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
@@ -59,6 +66,7 @@ def test_notebook_opens_in_colab_and_installs_from_this_repo(path):
     assert f"]({colab})" in intro and "colab-badge.svg" in intro
     code = "\n".join(code_cells(nb))
     assert f'%pip install "pdrinex @ git+{homepage}"' in code
+    assert f'"pdrinex-compiled @ git+{homepage}#subdirectory=compiled"' in code  # the C++ core
     assert homepage in (Path(__file__).parent.parent / "pyproject.toml").read_text()
 
 
