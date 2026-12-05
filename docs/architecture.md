@@ -108,7 +108,22 @@ Epochs with event flags 2–6 are skipped along with their special records.
 - Hatanaka (CRINEX) input is detected and rejected with a clear error. Decode it first with
   `pdrinex.hatanaka` (below).
 
-## Hatanaka decoder (`src/pdrinex/hatanaka.py`)
+## Hatanaka decoders
+
+`hatanaka.decompress(..., engine="auto")` uses the C++ decoder when `_core` is installed, else
+the NumPy one; both give byte-identical output (tested on fixtures, every truncation of them,
+random arcs, and full days).
+
+### C++ (`cpp/crinex.cpp`, `_core.crinex_decode(bytes) -> bytes`)
+
+One sequential pass, with state per (satellite, observation type): the arc (order, current
+difference order, last epoch, up to 10 differences) and the satellite's flags of its last
+epoch. Differences use `uint64_t`, so wraparound is defined and exact. Errors are
+`_core.CrinexError` (a `ValueError`), turned into `hatanaka.CrinexError` with the line number.
+The GIL is released while decoding. Helpers shared with the RINEX reader are in
+`cpp/common.hpp`.
+
+### Python (`src/pdrinex/hatanaka.py`)
 
 Pure Python + NumPy, independent of `_core`; CRINEX 1.0 and 3.0 to RINEX text.
 

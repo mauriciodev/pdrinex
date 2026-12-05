@@ -1,7 +1,9 @@
-"""Pure-Python (NumPy) decoder for Hatanaka Compact RINEX (CRINEX 1.0 and 3.0).
+"""Decoder for Hatanaka Compact RINEX (CRINEX 1.0 and 3.0).
 
 Turns a compact RINEX observation file (``.crx``, RINEX 2 ``.YYd``) back into plain RINEX
-text, like ``CRX2RNX``. Written independently from the format description in
+text, like ``CRX2RNX``. Uses the C++ decoder of the compiled core when it is installed
+(``engine="auto"``), else the pure-Python (NumPy) decoder in this module, which is also the
+correctness reference: both give byte-identical output. Written independently from the format description in
 Hatanaka, Y. (2008), "A Compression Format and Tools for GNSS Observation Data",
 Bulletin of the Geospatial Information Authority of Japan 55, 21-30, and checked against
 real files; it does not reuse code from RNXCMP.
@@ -36,10 +38,11 @@ from __future__ import annotations
 
 from os import PathLike, fspath
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 
-__all__ = ["CrinexError", "decompress", "decompress_file", "is_crinex"]
+__all__ = ["CrinexError", "decode_bytes", "decompress", "decompress_file", "is_crinex"]
 
 _SPACE = ord(" ")
 _AMP = ord("&")
@@ -188,14 +191,34 @@ def _value_text(values: np.ndarray) -> np.ndarray:
     return text
 
 
-def decompress(source: str | PathLike[str] | bytes) -> str:
+Engine = Literal["auto", "cpp", "python"]
+
+
+def decompress(source: str | PathLike[str] | bytes, *, engine: Engine = "auto") -> str:
     """Decode compact RINEX to plain RINEX text.
 
     ``source`` is a path, or the file content as ``bytes``. Lines have trailing blanks
-    removed, as ``CRX2RNX`` output does.
+    removed, as ``CRX2RNX`` output does. ``engine`` works as in :func:`pdrinex.read_obs`:
+    ``"auto"`` uses the C++ decoder when the compiled core is installed (about 13x faster),
+    else this module's NumPy decoder; both give identical output.
     """
     data = source if isinstance(source, bytes) else Path(fspath(source)).read_bytes()
-    return _decode(data).decode("ascii", errors="replace")
+    return decode_bytes(data, engine=engine).decode("ascii", errors="replace")
+
+
+def decode_bytes(data: bytes, *, engine: Engine = "auto") -> bytes:
+    """Decode compact RINEX bytes to RINEX bytes (see :func:`decompress`)."""
+    import pdrinex  # the package picks the engine; imported here to avoid a cycle
+
+    if pdrinex._use_cpp(engine):
+        core = pdrinex._core
+        try:
+            return core.crinex_decode(bytes(data))
+        except core.CrinexError as exc:
+            line, _, message = str(exc).partition(": ")
+            line_no = int(line[5:]) if line.startswith("line ") and line[5:].isdigit() else 0
+            raise CrinexError(line_no, message if line_no else str(exc)) from None
+    return _decode(bytes(data))
 
 
 def _decode(data: bytes) -> bytes:
@@ -454,14 +477,15 @@ def _decode(data: bytes) -> bytes:
     return b"".join(out_head) + b"".join(body)
 
 
-def decompress_file(src: str | PathLike[str], dst: str | PathLike[str] | None = None) -> Path:
+def decompress_file(src: str | PathLike[str], dst: str | PathLike[str] | None = None, *,
+                    engine: Engine = "auto") -> Path:
     """Decode ``src`` and write plain RINEX next to it (or to ``dst``). Returns the path.
 
     Default names follow the conventions: ``.crx`` -> ``.rnx``, RINEX 2 ``.YYd`` -> ``.YYo``.
     """
     src = Path(fspath(src))
     dst = _default_output(src) if dst is None else Path(fspath(dst))
-    dst.write_bytes(_decode(src.read_bytes()))
+    dst.write_bytes(decode_bytes(src.read_bytes(), engine=engine))
     return dst
 
 
@@ -486,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Decompress Hatanaka compact RINEX (.crx, .YYd; .gz accepted) to RINEX.")
     parser.add_argument("files", nargs="+", help="compact RINEX files")
     parser.add_argument("-o", "--output", help="output file (only with a single input)")
+    parser.add_argument("--engine", choices=["auto", "cpp", "python"], default="auto",
+                        help="decoder: C++ if installed (auto), or force one")
     args = parser.parse_args(argv)
     if args.output and len(args.files) > 1:
         parser.error("--output needs exactly one input file")
@@ -499,9 +525,9 @@ def main(argv: list[str] | None = None) -> int:
                 if src.suffix.lower() == ".gz":
                     src = src.with_suffix("")
             dst = Path(args.output) if args.output else _default_output(src)
-            dst.write_bytes(_decode(data))
+            dst.write_bytes(decode_bytes(data, engine=args.engine))
             print(f"{name} -> {dst}")
-        except (OSError, CrinexError) as exc:
+        except (OSError, ImportError, CrinexError) as exc:
             print(f"{name}: {exc}", file=sys.stderr)
             status = 1
     return status

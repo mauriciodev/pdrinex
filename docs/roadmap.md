@@ -113,8 +113,10 @@ our own C++.
     → the RINEX 3 original from commit 34e0cef (186,348 lines, 1.3 s). Network tests check both by
     SHA-256; offline fixtures `tests/data/obs_rnx2.21d` / `obs_rnx3.crx` are their first 3 epochs.
 - [ ] **`read_obs` accepts CRINEX** (and gzip) directly: detect, decode, parse.
-- [ ] **C++ CRINEX decoder** if the Python one is the bottleneck; the Python one stays as the
-      reference and the no-compiler fallback.
+- [x] **C++ CRINEX decoder** (`cpp/crinex.cpp`, `_core.crinex_decode`): byte-identical to the
+      Python one on fixtures, full days, every truncation and random arcs; 0.08–0.09 s per day
+      vs 1.1–1.3 s (13–15x). `hatanaka.decompress(engine="auto")` uses it when installed; the
+      Python one stays as the reference and the no-compiler fallback. Sanitizer check fuzzes it.
 - [ ] **`.Z` (Unix compress / LZW)** decompression in C++ (~150 lines; not in Python's
       standard library). Mostly for older IGS archives.
 - [ ] **Fused fast path:** decode CRX integers straight into value arrays, skipping RINEX text

@@ -1,4 +1,5 @@
-// RINEX 2/3 OBS and NAV reader (C++20, pybind11).
+// RINEX 2/3 OBS and NAV reader and Python bindings (C++20, pybind11).
+// The CRINEX (Hatanaka) decoder is in crinex.cpp; shared helpers in common.hpp.
 //
 // Memory-safety rules for this file:
 //  - Every column access goes through field(), which clips to the line and never throws.
@@ -9,6 +10,9 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+
+#include "common.hpp"
+#include "crinex.hpp"
 
 #include <array>
 #include <charconv>
@@ -30,45 +34,9 @@ namespace py = pybind11;
 
 namespace {
 
+using namespace pdrinex;  // text helpers and ParseError (common.hpp)
+
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-
-/* ---------------------------------------------------------------- text helpers */
-
-[[nodiscard]] constexpr bool is_space(char c) { return c == ' ' || c == '\t'; }
-[[nodiscard]] constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-[[nodiscard]] constexpr std::string_view trim(std::string_view s) {
-    while (!s.empty() && is_space(s.front())) s.remove_prefix(1);
-    while (!s.empty() && is_space(s.back())) s.remove_suffix(1);
-    return s;
-}
-
-// Columns [start, start+width) of a line, clipped to the line: never throws, never reads
-// past the end. Short lines (trimmed trailing spaces) just give shorter or empty fields.
-[[nodiscard]] constexpr std::string_view field(std::string_view line, std::size_t start,
-                                               std::size_t width) {
-    if (start >= line.size()) return {};
-    return line.substr(start, width);
-}
-
-[[nodiscard]] constexpr bool is_blank(std::string_view s) { return trim(s).empty(); }
-
-class ParseError : public std::runtime_error {
-public:
-    ParseError(std::size_t line_no, const std::string &what)
-        : std::runtime_error("line " + std::to_string(line_no) + ": " + what) {}
-};
-
-// Integer field. Blank -> `blank_value`; anything else must be a whole integer.
-[[nodiscard]] int to_int(std::string_view s, std::size_t line_no, int blank_value = 0) {
-    s = trim(s);
-    if (s.empty()) return blank_value;
-    int v = 0;
-    auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (ec != std::errc{} || ptr != s.data() + s.size())
-        throw ParseError(line_no, "bad integer '" + std::string(s) + "'");
-    return v;
-}
 
 // Floating field, accepting Fortran 'D' exponents. Blank -> NaN.
 [[nodiscard]] double to_double(std::string_view s, std::size_t line_no) {
@@ -609,10 +577,33 @@ py::dict read_rinex(const std::string &path) {
     return out;
 }
 
+// Decode compact RINEX bytes to RINEX bytes. The input buffer belongs to an immutable bytes
+// object kept alive by the caller, so it is safe to read without the GIL.
+// Raised to Python as _core.CrinexError (a ValueError); RINEX reader errors stay RuntimeError.
+struct CrinexFailure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+py::bytes crinex_decode_py(const py::bytes &data) {
+    const std::string_view in = data;
+    std::string out;
+    try {
+        py::gil_scoped_release release;
+        out = crinex_decode(in);
+    } catch (const ParseError &e) {
+        throw CrinexFailure(e.what());
+    }
+    return py::bytes(out);
+}
+
 }  // namespace
 
 PYBIND11_MODULE(_core, m) {
-    m.doc() = "RINEX 2/3 OBS + NAV reader (C++20/pybind11)";
+    m.doc() = "RINEX 2/3 OBS + NAV reader and CRINEX decoder (C++20/pybind11)";
+    // Malformed CRINEX input: a ValueError subclass whose message starts with "line N: ".
+    py::register_exception<CrinexFailure>(m, "CrinexError", PyExc_ValueError);
+    m.def("crinex_decode", &crinex_decode_py, py::arg("data"),
+          "Decode Hatanaka compact RINEX (CRINEX 1.0/3.0) bytes to RINEX text bytes.");
     m.def("read_rinex", &read_rinex, py::arg("path"),
           "Read a RINEX OBS or NAV file into nested dicts (for inspection and tests).");
     m.def("read_obs_columns", &read_obs_columns, py::arg("path"),

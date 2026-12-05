@@ -13,7 +13,7 @@ option(PDRINEX_HARDEN "Enable standard-library bounds checks (_GLIBCXX_ASSERTION
 find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
 find_package(pybind11 CONFIG REQUIRED)
 
-pybind11_add_module(_core MODULE cpp/rinex_reader.cpp)
+pybind11_add_module(_core MODULE cpp/rinex_reader.cpp cpp/crinex.cpp)
 
 if(MSVC)
     target_compile_options(_core PRIVATE /W4)
