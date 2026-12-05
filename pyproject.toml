@@ -27,6 +27,7 @@ Homepage = "https://github.com/mauriciodev/pdrinex"
 
 [dependency-groups]
 dev = ["pytest>=8", "pybind11>=2.12"]  # pybind11 here for plain-CMake builds and editor headers
+examples = ["jupyterlab", "matplotlib"]  # examples/*.ipynb: uv run --group examples jupyter lab
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

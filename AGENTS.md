@@ -29,6 +29,7 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 | `tools/sanitize_check.py` | Runs a sanitizer-built `_core` over fixtures and truncated inputs. |
 | `tests/`, `tests/data/` | pytest suite and small fixtures. |
 | `benchmarks/bench.py` | Times the readers and reports peak RSS on full-size files. |
+| `examples/` | Jupyter notebooks on real RBMC data (`uv run --group examples jupyter lab examples/`). Edit `.ipynb` with Python scripts, not the Edit tool; `examples/data/` is gitignored. |
 | `test_data/` | Full-size RINEX 2 sample files for station RJNI (not shipped in the sdist). |
 | `bench_data/` | Gitignored; full-size files restored from history for benchmarks (`docs/development.md`). |
 | `CMakeLists.txt`, `pyproject.toml` | scikit-build-core + CMake build; version from git tags. |
