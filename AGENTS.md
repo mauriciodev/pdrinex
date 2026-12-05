@@ -15,7 +15,10 @@ real daily files (e.g. 24h, 15s/30s, multi-GNSS observation files of 50–200 MB
 | `pdrinex.py` | Original pure-Python reader (`pdrinex` class). **Reference implementation** and correctness oracle. Slow. |
 | `test_data/` | Sample files: RINEX 3 OBS (`*_MO.rnx`), RINEX 3 mixed NAV (`*_MN.rnx`), SP3 orbits (`*.SP3`). |
 | `bnc_analyzer/` | Standalone script converting BNC `.ppp` output to xlsx. Unrelated to the parser; leave it alone unless asked. |
-| `pyrinexreader/` | C++17 + pybind11 prototype (CMake + scikit-build-core) from an older, now-deleted repo. **Starting point / source of ideas** for the C++ core, not finished code: it returns `py::dict`s rather than DataFrames, and its Python files are stubs. It still has a leftover nested `.git/` and isn't tracked here yet. Ask before moving it into the main tree or deleting that `.git/`. |
+| `src/rinex_reader.cpp` | C++17 + pybind11 core (`rinex_reader` module, `read_rinex(path)`), imported from an older, deleted prototype repo. **Starting point**, not finished code: returns `py::dict`s rather than DataFrames. |
+| `python/` | Stub Python wrapper/example/test files from the same prototype. Expect to restructure. |
+| `CMakeLists.txt`, `pyproject.toml` | Build: CMake (fetches pybind11 v2.12.0) driven by scikit-build-core. |
+| `opencode.json` | opencode config (local Ollama provider). |
 
 ## Current API (pure Python, `pdrinex.py`)
 
@@ -68,8 +71,7 @@ Use `uv` for Python environments (pandas is not installed system-wide).
 # Reference implementation
 uv run --no-project --with pandas python pdrinex.py
 
-# C++ extension (inside pyrinexreader/)
-cd pyrinexreader
+# C++ extension (from repo root)
 uv pip install -e .            # scikit-build-core + pybind11, Release build
 # or plain CMake:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j

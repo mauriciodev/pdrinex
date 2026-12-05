@@ -1,0 +1,21 @@
+[build-system]
+requires = ["scikit-build-core>=0.7.0", "pybind11"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "rinex-reader"
+version = "0.1.0"
+description = "Fast RINEX 2/3 OBS & NAV reader in C++ with Python bindings"
+authors = [{ name = "Mauricio de Paulo" }]
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/mauriciodev/pdrinex"
+
+[tool.scikit-build]
+wheel.expand-macos-universal-tags = true
+cmake.verbose = true
+cmake.build-type = "Release"

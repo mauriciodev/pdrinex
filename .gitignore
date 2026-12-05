@@ -6,6 +6,27 @@ __pycache__/
 # C extensions
 *.so
 
+# C++ build artifacts
+*.d
+*.o
+*.obj
+*.slo
+*.lo
+*.gch
+*.pch
+*.a
+*.la
+*.lai
+*.lib
+*.dylib
+*.dll
+*.pdb
+*.ilk
+*.dwo
+*.exe
+*.out
+*.app
+
 # Distribution / packaging
 .Python
 build/
