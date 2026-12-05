@@ -367,7 +367,7 @@ py::dict read_rinex(const std::string &path) {
 /* ----------------------------------------------------
  *  Python Module
  - *----------------------------------------------------*/
-PYBIND11_MODULE(rinex_reader, m) {
+PYBIND11_MODULE(_core, m) {
     m.doc() = "RINEX 2/3 OBS + NAV reader (C++/pybind11)";
     m.def("read_rinex", &read_rinex, "Read a RINEX OBS/NAV file");
 }

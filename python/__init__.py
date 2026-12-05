@@ -1,1 +1,0 @@
-from .rinex_reader import read_rinex
