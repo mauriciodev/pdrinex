@@ -60,9 +60,35 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [ ] Columnar C++ output as NumPy arrays (see `architecture.md`, "Target"), shipped in
       0.2 behind the same public API.
 
-## 8. Hatanaka (compact RINEX) support (later)
-- [ ] Read Hatanaka-compressed observations (`.crx`, RINEX 2 `.YYd`) directly, decompressing in
-      C++ as part of parsing.
-- [ ] Network tests on the real RBMC observation files (`rjni0681.21d`), checked against the
-      decompressed `test_data/rjni0681.21o`.
+## 8. Compressed input and Hatanaka (compact RINEX) support (later, after 4b)
+
+Files can be wrapped twice: an outer compression or archive (gzip, `.Z`, zip), then Hatanaka
+inside it (e.g. IGS `.crx.gz`, RBMC zip with `.YYd`). Each layer turns one memory buffer into
+another before the parser runs:
+
+```
+file / bytes ─▶ outer: gzip │ .Z │ zip ─▶ Hatanaka (CRX) ─▶ RINEX text ─▶ parser ─▶ arrays
+```
+
+No new dependencies: gzip/zip via the Python standard library (zlib is compiled C), the rest in
+our own C++.
+
+- [ ] **Buffer input + detection.** C++ parses from a memory buffer instead of an open file.
+      Detect format by first bytes, not extension: `1f 8b` gzip, `1f 9d` `.Z`, `PK\x03\x04` zip,
+      `COMPACT RINEX FORMAT` label on the first line for Hatanaka.
+- [ ] **gzip and zip** unpacked in Python (`gzip`, `zipfile`), bytes passed to C++.
+- [ ] **CRINEX 1.0 decoder (RINEX 2)** in C++, written from the format description (check the
+      RNXCMP/`crx2rnx` license before reusing any of its code). Values are integers ×1000 with up
+      to 3rd-order differences (int64 is enough); epoch/flag lines are text changes from the
+      previous line. Output: RINEX text, fed to the normal parser.
+  - Oracle: decoding RBMC `rjni0681.21d` must reproduce `test_data/rjni0681.21o` line by line
+    (ignoring trailing spaces). Network test on the full file; small offline fixture cut from the
+    first few epochs (a cut-off CRX file is still valid).
+- [ ] **CRINEX 3.0 decoder (RINEX 3/4)**, with its own fixtures (check whether newer RBMC days
+      ship `.crx`).
+- [ ] **`.Z` (Unix compress / LZW)** decompression in C++ (~150 lines; not in Python's
+      standard library). Mostly for older IGS archives.
+- [ ] **Fused fast path:** decode CRX integers straight into value arrays, skipping RINEX text
+      and float parsing. Only after the text path matches the oracle; measure with
+      `benchmarks/bench.py`.
 - [ ] Then drop `test_data/rjni0681.21*`: the cached RBMC downloader supplies all of them.
