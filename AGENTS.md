@@ -94,3 +94,8 @@ Always benchmark **Release** builds. Toolchain available: g++, cmake (≥3.20), 
 - Keep the public Python API stable; if it changes, update `README.md` and this file.
 - Small, focused commits. Don't commit build artifacts (`build/`, `*.so`, wheels).
 - Ask before large refactors of `pdrinex.py` — it is the correctness oracle.
+
+## Agent workflow
+
+- Edit files with the agent's file-editing tool (e.g. Claude Code's Edit/Write), not with Python,
+  sed or other scripts run through the shell. Use the shell to build, run, test and inspect.
