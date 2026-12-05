@@ -148,3 +148,12 @@ strings and datetime conversion behave differently from pandas 3's.
 
 (Before the pure-Python column fix the Python reader took ~1.0 s and produced 1,882,076 rows,
 ~94k of them spurious.)
+
+### Comparing with georinex
+
+`benchmarks/compare_georinex.py` times one reader per process (georinex, or pdrinex with either
+engine) on a RINEX 3 OBS file (`.rnx`, or `.crx.gz` read end to end) and prints a checksum of
+the values; `--save` dumps them for an exact comparison. georinex goes in its own environment;
+setup, commands and the latest results are in the script's docstring. On the RJNI day,
+georinex's `obs3-fast-read` branch takes 0.55 s / 533 MB and pdrinex 0.11 s / 185 MB (C++) or
+0.62 s / 356 MB (Python), with identical values.
