@@ -3,27 +3,48 @@
 ## Today
 
 ```
-pdrinex.read_obs / read_nav / read_sp3      (src/pdrinex/__init__.py)
-        │
-        └── pdrinex._pure   pure-Python reader, returns DataFrames (slow, correct)
+pdrinex.read_obs(path, engine="auto")        (src/pdrinex/__init__.py)
+   ├── engine "auto"/"cpp" ── _core.read_obs_columns ──▶ NumPy columns ──▶ _frames.obs_frame
+   └── engine "python" (or no extension) ── _pure.readRinexObs
 
-pdrinex._core.read_rinex                    (cpp/rinex_reader.cpp, C++20)
-        └── returns nested Python dicts; not yet wired to the public API
+pdrinex.read_nav(path, engine="auto")
+   ├── "auto"/"cpp" ── _core.read_rinex ──▶ dict records ──▶ _frames.nav_frame
+   └── "python" ── _pure.readRinexNav
+
+pdrinex.read_sp3(path) ── _pure.readSP3     (no C++ SP3 reader yet)
 ```
 
-`_core` reads RINEX 2 and 3 OBS and NAV. On the RINEX 3 fixture its output matches `_pure`
-exactly (tested), and on the full RJNI daily file it yields the same 1,788,002 values. The next
-step is `_frames.py` and switching the public API to it (see `roadmap.md`).
+- `engine="auto"` uses the C++ core and falls back to `_pure` only when the extension is not
+  installed; `engine="cpp"` raises instead of falling back.
+- The two engines give identical OBS DataFrames on the RINEX 3 fixture and on the full RJNI daily
+  file (1,788,002 rows), except epoch resolution: `datetime64[ns]` (C++) vs `datetime64[us]`
+  (Python, which rounds seconds to 6 decimals). Tested in `tests/test_api.py`.
+- NAV: C++ gives floats (NaN for blank fields); `_pure` keeps strings ('' for blank fields).
+- C++ only: RINEX 2 OBS and NAV, `attrs["obs_types"]`, `attrs["rinex_version"]`.
 
-### `_core` output (experimental)
+### `_core.read_obs_columns` (used by `read_obs`)
+
+Long-format NumPy columns, one entry per non-blank value in file order (epoch, satellite as
+listed, observation type as in the header). The arrays take ownership of the C++ buffers (no copy).
+
+```python
+{"header": {...},                      # as below
+ "epoch_ns": int64[n],                 # ns since 1970-01-01, file time system
+ "sat": int32[n], "sats": [str],       # codes into the satellite table
+ "type": int32[n], "types": [str],     # codes into the observation-type table
+ "value": float64[n]}
+```
+
+### `_core.read_rinex` (nav records; inspection and tests)
 
 ```python
 {"type": "obs" | "nav",
  "header": {"version": "3.04", "type": "O", "system": "M",
-            "obs_types": {"G": ["C1C", ...], ...}},   # RINEX 2: one list under "*"
- "epochs": [{"time": "2021-03-09 00:00:00.0000000", "flag": 0, "num_sats": 26,
-             "observations": [{"sat": "C19", "values": [...]}]}],   # obs: one value per type, NaN if blank
- "records": [{"sat": "E19", "time": "...", "values": [...]}]}       # nav: all values in record order
+            "obs_types": {"G": ["C1C", ...], ...},   # RINEX 2: one list under "*"
+            "lines": [...], "approx_position": [x, y, z] | None},
+ "epochs": [{"time": "2021-03-09 00:00:00.0000000", "epoch_ns": ..., "flag": 0, "num_sats": 26,
+             "observations": [{"sat": "C19", "values": [...]}]}],   # one value per type, NaN if blank
+ "records": [{"sat": "E19", "time": "...", "epoch_ns": ..., "values": [...]}]}
 ```
 
 Epochs with event flags 2–6 are skipped along with their special records.
@@ -60,8 +81,9 @@ Epochs with event flags 2–6 are skipped along with their special records.
 
 ## Known limitations of `_core`
 
-- Output is nested Python dicts (one dict per satellite per epoch): the columnar NumPy output
-  above replaces it.
+- OBS columns are built from intermediate per-epoch structs, then flattened; a fused parser
+  writing straight into the columns would save memory and time (roadmap step 7).
+- NAV still goes through per-record dicts; fine for nav file sizes.
 - RINEX 4 is not supported beyond skipping NAV `>` record headers (see `roadmap.md`).
 - LLI/SSI flags and receiver clock offsets are read past, not returned.
 - Hatanaka (CRINEX) input is detected and rejected with a clear error.

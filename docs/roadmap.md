@@ -11,8 +11,7 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
   cpp/rinex_reader.cpp         # compiled as pdrinex._core
   tests/
   ```
-- [ ] `_frames.py`: deferred until `_core` output is correct (see `architecture.md`, "Known
-      issues"). Until then the public API is backed by `_pure`.
+- [x] `_frames.py` (done in 4b, once `_core` was correct).
 - [x] Ship the compiled module inside the package (`pdrinex._core`), not as a top-level module.
 - [x] Keep `from pdrinex import pdrinex` working (re-export the class) for existing users.
 
@@ -50,7 +49,10 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
       sanitizer check (`tools/sanitize_check.py`): clean on fixtures, full files and ~2,000
       truncated inputs.
 - [x] RINEX 2 fixtures in `tests/data/` (cut from `test_data/rjni0681.21*`).
-- [ ] Add `_frames.py` and switch `read_obs` / `read_nav` to `_core`, keeping `_pure` as fallback.
+- [x] Add `_frames.py` and switch `read_obs` / `read_nav` to `_core`, keeping `_pure` as fallback
+      (`engine="auto" | "cpp" | "python"`). OBS uses columnar NumPy output (pulled forward from
+      step 7: building frames from per-epoch dicts would have been slower than `_pure`).
+      Full RJNI RINEX 3 daily file: identical DataFrame, 0.81 s → 0.14 s, 284 → 152 MB peak.
 
 ## 4c. RINEX 4 (soon)
 - [ ] RINEX 4.0x OBS: same layout as 3.0x; accept version 4 headers and test with a fixture.
@@ -75,8 +77,11 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [ ] Short CHANGELOG; README updated with the new API.
 
 ## 7. Performance (after 0.1.0)
-- [ ] Columnar C++ output as NumPy arrays (see `architecture.md`, "Target"), shipped in
-      0.2 behind the same public API.
+- [x] Columnar C++ output as NumPy arrays for OBS (done early, in 4b).
+- [ ] Fused parser: write straight into the columns instead of per-epoch structs, and parse
+      the fixed-format F14.3 fields with a hand-written integer-based parser instead of the
+      general-purpose float parser.
+- [ ] Optional `pd.Categorical` satellite/type columns (much less memory than strings).
 
 ## 8. Compressed input and Hatanaka (compact RINEX) support (later, after 4b)
 

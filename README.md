@@ -1,5 +1,5 @@
 # pdrinex
-GNSS file readers (RINEX, SP3) that build pandas DataFrames, with a C++ core in progress.
+Fast GNSS file readers (RINEX 2/3, SP3) that return pandas DataFrames, with a C++20 core.
 
 ## Install
 ```bash
@@ -10,13 +10,22 @@ pip install pdrinex        # once published; for now, from a clone: uv sync
 ```python
 import pdrinex
 
-obs = pdrinex.read_obs("tests/data/obs_rnx3.rnx")
+obs = pdrinex.read_obs("tests/data/obs_rnx3.rnx")   # RINEX 2 or 3 observations
 obs.attrs["approx_position"]   # receiver ECEF XYZ (m) from the header
 obs.attrs["header"]            # header lines
+obs.attrs["obs_types"]         # observation types per system
 
-nav = pdrinex.read_nav("tests/data/nav_rnx3.rnx")
+nav = pdrinex.read_nav("tests/data/nav_rnx3.rnx")   # RINEX 2 or 3 navigation
 sp3 = pdrinex.read_sp3("tests/data/orbits.sp3")
 ```
+
+`read_obs` returns one row per observation: `observable`, `observableid`, `satellite`, `epoch`.
+`read_nav` returns one row per broadcast record: `ephemeris` (the record's values as floats),
+`satellite`, `epoch`. Epochs are in the file's time system (usually GPS time).
+
+RINEX files are read by the C++ core; on a 24 h, 15 s, multi-GNSS RINEX 3 file (33 MB) it takes
+0.14 s versus 0.81 s for the pure-Python reader. Use `engine="python"` to force the pure-Python
+reader (RINEX 3 only; nav values as strings).
 
 The original class API still works:
 ```python
@@ -25,9 +34,9 @@ obs, header, pos = pdrinex().readRinexObs("tests/data/obs_rnx3.rnx")
 ```
 
 ## Status
-The readers currently run in pure Python. A C++20/pybind11 core (`pdrinex._core`, RINEX 2/3 OBS
-and NAV) is built and shipped but not yet behind the public API; see [docs/roadmap.md](docs/roadmap.md) and
-[docs/architecture.md](docs/architecture.md). Development setup: [docs/development.md](docs/development.md).
+Not yet released. Hatanaka-compressed and RINEX 4 files are not supported yet; see
+[docs/roadmap.md](docs/roadmap.md) and [docs/architecture.md](docs/architecture.md).
+Development setup: [docs/development.md](docs/development.md).
 
 ## BNC Analyzer
 Inside the bnc_analyzer folder there is a python script to convert .ppp files created with [BNC](https://igs.bkg.bund.de/ntrip/bnc) to xlsx files.

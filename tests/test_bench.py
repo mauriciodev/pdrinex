@@ -24,8 +24,19 @@ def test_times_each_given_file():
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     lines = result.stdout.splitlines()
-    assert [line.split()[0] for line in lines[:3]] == ["OBS", "NAV", "SP3"]
-    assert "(3 rows)" in lines[1]  # three nav records in the fixture
+    assert lines[0] == "engine: auto"
+    assert [line.split()[0] for line in lines[1:4]] == ["OBS", "NAV", "SP3"]
+    assert "(3 rows)" in lines[2]  # three nav records in the fixture
+
+
+def test_engines_give_same_row_counts():
+    rows = {}
+    for engine in ("cpp", "python"):
+        result = run("--engine", engine, "--obs", str(DATA / "obs_rnx3.rnx"))
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[0] == f"engine: {engine}"
+        rows[engine] = result.stdout.splitlines()[1].split("(")[1]
+    assert rows["cpp"] == rows["python"]
 
 
 def test_requires_at_least_one_file():

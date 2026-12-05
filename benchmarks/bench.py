@@ -1,6 +1,7 @@
 """Time pdrinex readers on full-size files.
 
-Usage: uv run python benchmarks/bench.py [--obs FILE] [--nav FILE] [--sp3 FILE]
+Usage: uv run python benchmarks/bench.py [--engine auto|cpp|python] [--obs FILE] [--nav FILE]
+                                         [--sp3 FILE]
 """
 
 from __future__ import annotations
@@ -18,13 +19,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--obs", help="RINEX 3 observation file")
     parser.add_argument("--nav", help="RINEX 3 navigation file")
     parser.add_argument("--sp3", help="SP3 orbit file")
+    parser.add_argument("--engine", choices=["auto", "cpp", "python"], default="auto",
+                        help="RINEX reader engine (SP3 is always Python)")
     args = parser.parse_args(argv)
     if not (args.obs or args.nav or args.sp3):
         parser.error("give at least one of --obs, --nav, --sp3")
 
+    print(f"engine: {args.engine}")
     for kind, path, read in (
-        ("OBS", args.obs, pdrinex.read_obs),
-        ("NAV", args.nav, pdrinex.read_nav),
+        ("OBS", args.obs, lambda p: pdrinex.read_obs(p, engine=args.engine)),
+        ("NAV", args.nav, lambda p: pdrinex.read_nav(p, engine=args.engine)),
         ("SP3", args.sp3, pdrinex.read_sp3),
     ):
         if path:

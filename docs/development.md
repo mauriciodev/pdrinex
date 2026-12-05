@@ -93,7 +93,8 @@ the gitignored `bench_data/`:
 ```bash
 mkdir -p bench_data
 git show 34e0cef:test_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx > bench_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx
-uv run python benchmarks/bench.py --obs bench_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx
+uv run python benchmarks/bench.py --engine cpp    --obs bench_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx
+uv run python benchmarks/bench.py --engine python --obs bench_data/RJNI00BRA_R_20210680000_01D_15S_MO.rnx
 ```
 
 The nav and orbit files are available the same way (`--nav`, `--sp3`):
@@ -101,4 +102,12 @@ The nav and orbit files are available the same way (`--nav`, `--sp3`):
 
 `benchmarks/bench.py` prints wall time per file and the process's peak RSS.
 
-Baseline (pure-Python `read_obs` on the RJNI file, Dec 2026): ~1.0 s.
+Current numbers on the RJNI file (Dec 2026, Linux x86_64, Python 3.13, Release build):
+
+| engine | time | peak RSS | rows |
+|--------|------|----------|------|
+| cpp    | 0.14 s | 152 MB | 1,788,002 |
+| python | 0.81 s | 284 MB | 1,788,002 |
+
+(Before the pure-Python column fix the Python reader took ~1.0 s and produced 1,882,076 rows,
+~94k of them spurious.)
