@@ -9,7 +9,7 @@ import pytest
 import pdrinex
 from pdrinex import _core, hatanaka
 
-pytestmark = pytest.mark.network
+pytestmark = [pytest.mark.network, pytest.mark.core]  # engine comparisons need the core
 
 
 def assert_engines_match(path):

@@ -11,6 +11,7 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
   cpp/rinex_reader.cpp         # compiled as pdrinex._core
   tests/
   ```
+  (Later split: the C++ core moved to `compiled/`, the `pdrinex-compiled` distribution; see 5.)
 - [x] `_frames.py` (done in 4b, once `_core` was correct).
 - [x] Ship the compiled module inside the package (`pdrinex._core`), not as a top-level module.
 - [x] Keep `from pdrinex import pdrinex` working (re-export the class) for existing users.
@@ -66,9 +67,17 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
       them as fixtures or pinned `network` downloads.
 
 ## 5. Wheels (CI)
-- [ ] cibuildwheel on GitHub Actions: manylinux x86_64/aarch64, macOS arm64/x86_64, Windows;
-      Python 3.11–3.14; plus an sdist. Pin `manylinux_2_28` (GCC 12+) for C++20; avoid
-      `manylinux2014` (GCC 10, partial C++20).
+- [x] Two distributions: `pdrinex` (pure Python, one `py3-none-any` wheel, installs anywhere)
+      and `pdrinex-compiled` (`compiled/`, the C++ core), installed by `pdrinex[compiled]`;
+      pdrinex checks the core's `API_VERSION`. Tests skip C++ cases without the core.
+- [ ] cibuildwheel on GitHub Actions for `pdrinex-compiled` only: manylinux x86_64/aarch64,
+      macOS arm64/x86_64, Windows; Python 3.11–3.14; plus an sdist. Pin `manylinux_2_28`
+      (GCC 12+) for C++20; avoid `manylinux2014` (GCC 10, partial C++20). `pdrinex` needs one
+      `uv build`.
+- [ ] CI test matrix: pure install (`--no-group core`) and compiled (`PDRINEX_REQUIRE_CORE=1`);
+      pandas 2.2 and 3.
+- [ ] Pin the extra to the same release (`pdrinex-compiled==X.Y.Z`) when publishing, e.g. with
+      a hatch metadata hook; until then the `API_VERSION` check guards mismatches.
 - [ ] CI job running the sanitizer check (`docs/development.md`, "Memory safety checks").
 - [ ] `test-command = "pytest {project}/tests"` so every wheel is tested (offline tests only).
 - [ ] Separate scheduled job running `pytest -m network`, with `$PDRINEX_TEST_CACHE` persisted.
@@ -76,7 +85,8 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
       slightly faster). Decide before the bindings grow.
 
 ## 6. Publish
-- [ ] TestPyPI dry run, then PyPI via trusted publishing (GitHub OIDC, no tokens).
+- [ ] TestPyPI dry run, then PyPI via trusted publishing (GitHub OIDC, no tokens), for both
+      `pdrinex` and `pdrinex-compiled` (reserve both names).
 - [ ] Release on version tags (`v0.1.0`) that trigger the build/publish workflow.
 - [ ] Short CHANGELOG; README updated with the new API.
 

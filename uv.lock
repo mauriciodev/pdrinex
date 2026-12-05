@@ -19,6 +19,12 @@ resolution-markers = [
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[manifest]
+members = [
+    "pdrinex",
+    "pdrinex-compiled",
+]
+
 [[package]]
 name = "anyio"
 version = "4.16.0"
@@ -1878,9 +1884,17 @@ dependencies = [
     { name = "pandas" },
 ]
 
+[package.optional-dependencies]
+compiled = [
+    { name = "pdrinex-compiled" },
+]
+
 [package.dev-dependencies]
-dev = [
+core = [
+    { name = "pdrinex-compiled" },
     { name = "pybind11" },
+]
+dev = [
     { name = "pytest" },
 ]
 examples = [
@@ -1892,17 +1906,31 @@ examples = [
 requires-dist = [
     { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
+    { name = "pdrinex-compiled", marker = "extra == 'compiled'", editable = "compiled" },
 ]
+provides-extras = ["compiled"]
 
 [package.metadata.requires-dev]
-dev = [
+core = [
+    { name = "pdrinex-compiled", editable = "compiled" },
     { name = "pybind11", specifier = ">=2.12" },
-    { name = "pytest", specifier = ">=8" },
 ]
+dev = [{ name = "pytest", specifier = ">=8" }]
 examples = [
     { name = "jupyterlab" },
     { name = "matplotlib" },
 ]
+
+[[package]]
+name = "pdrinex-compiled"
+source = { editable = "compiled" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=2.3" }]
 
 [[package]]
 name = "pexpect"

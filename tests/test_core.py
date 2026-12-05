@@ -1,5 +1,8 @@
-"""Tests for the C++ extension pdrinex._core. Expected values were read by hand from the
-fixture files in tests/data/."""
+"""Tests for the compiled core (pdrinex_compiled._core, used as pdrinex._core). Expected
+values were read by hand from the fixture files in tests/data/.
+
+Skipped on a pure-Python install; PDRINEX_REQUIRE_CORE=1 turns that into an error (see
+tests/conftest.py)."""
 
 import math
 from pathlib import Path
@@ -7,7 +10,9 @@ from pathlib import Path
 import pytest
 
 import pdrinex
-from pdrinex import _core as core  # must be built and shipped; never skip
+
+core = pdrinex._core
+pytestmark = pytest.mark.core
 
 DATA = Path(__file__).parent / "data"
 OBS3 = DATA / "obs_rnx3.rnx"

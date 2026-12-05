@@ -5,20 +5,38 @@
 Use [uv](https://docs.astral.sh/uv/). From the repo root:
 
 ```bash
-uv sync            # creates .venv, builds the C++ extension (Release), installs pdrinex + pytest
+uv sync            # creates .venv, installs pdrinex + pytest, builds the C++ core (Release)
 uv run pytest      # runs tests/
 ```
+
+The repo holds two distributions, one uv workspace:
+
+| Distribution | Directory | Build backend | Contents |
+|--------------|-----------|---------------|----------|
+| `pdrinex` | repo root | hatchling + hatch-vcs | pure Python: `src/pdrinex/` (pure wheel) |
+| `pdrinex-compiled` | `compiled/` | scikit-build-core + CMake | `pdrinex_compiled._core` (C++) |
+
+`pip install "pdrinex[compiled]"` installs both; pdrinex imports the core from
+`pdrinex_compiled` and checks its `API_VERSION` (`CORE_API_VERSION` in `pdrinex/__init__.py`;
+bump both when a core function pdrinex calls changes). Both take their version from the same
+git tags. The `core` dependency group (on by default) builds the core in `.venv`.
 
 After changing C++ code, rebuild with:
 
 ```bash
-uv sync --reinstall-package pdrinex
+uv sync --reinstall-package pdrinex-compiled
+```
+
+Test the pure-Python install (no core; C++ tests are skipped):
+
+```bash
+uv run --exact --no-group core pytest   # then `uv sync` to get the core back
 ```
 
 Plain CMake build (for debugging the extension outside Python packaging):
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+cmake -S compiled -B build -DCMAKE_BUILD_TYPE=Release \
       -Dpybind11_DIR="$(uv run python -m pybind11 --cmakedir)"
 cmake --build build -j
 ```
@@ -32,7 +50,7 @@ checks, then run it over every fixture, the full files in `test_data/`, and ~400
 points per fixture (Linux, GCC):
 
 ```bash
-cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPDRINEX_SANITIZE=ON -DPDRINEX_HARDEN=ON \
+cmake -S compiled -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPDRINEX_SANITIZE=ON -DPDRINEX_HARDEN=ON \
       -Dpybind11_DIR="$(uv run python -m pybind11 --cmakedir)"
 cmake --build build-asan -j
 LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
@@ -47,11 +65,19 @@ off because CPython keeps allocations alive at exit. A clean run ends with
 ## Building distributions
 
 ```bash
-uv build           # sdist + wheel in dist/
+uv build                                  # pdrinex: sdist + pure wheel (py3-none-any) in dist/
+uv build --package pdrinex-compiled       # pdrinex-compiled: sdist + platform wheel
 ```
 
-The version comes from git tags (setuptools-scm); untagged commits build as `0.0.1.devN+g<sha>`.
-The sdist leaves out `test_data/` and `bnc_analyzer/`.
+The version comes from git tags (hatch-vcs / setuptools-scm, same tags for both); untagged
+commits build as `0.0.1.devN+g<sha>`. The pdrinex sdist leaves out `compiled/`, `test_data/`,
+`bnc_analyzer/`; the pdrinex-compiled sdist holds only `compiled/` (C++ sources, CMake).
+
+Check an install like a user would, in a fresh environment:
+
+```bash
+uv venv /tmp/v && uv pip install -p /tmp/v --find-links dist "pdrinex[compiled]"
+```
 
 ## Tests
 
@@ -59,8 +85,10 @@ The sdist leaves out `test_data/` and `bnc_analyzer/`.
 - Small fixtures live in `tests/data/`: header + first 3 epochs/records of full-size daily files
   for station RJNI, broadcast nav (BRDC) and CODE orbits for 2021-03-09. Keep them small.
   `test_data/` holds the remaining full-size files (RINEX 2 for RJNI); it is not shipped.
-- `tests/test_api.py` covers the public API; `tests/test_core.py` covers the C++ extension and
-  imports it unconditionally, so a broken build fails the tests instead of skipping them.
+- `tests/test_api.py` covers the public API; `tests/test_core.py` covers the C++ extension.
+- Tests that need the core are marked `core` (or parametrized with engine `"cpp"`) and are
+  skipped on a pure-Python install. Set `PDRINEX_REQUIRE_CORE=1` where the core must be there
+  (CI jobs for `pdrinex-compiled`): a missing or broken core then fails the run.
 - When the C++ path replaces `_pure`, compare the two on every fixture (same rows, values equal
   within float tolerance, same epochs).
 

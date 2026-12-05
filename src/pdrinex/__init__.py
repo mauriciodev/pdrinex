@@ -1,12 +1,13 @@
 """Fast GNSS file readers (RINEX, SP3) that return pandas DataFrames.
 
-RINEX files are read by the C++ core (:mod:`pdrinex._core`) when it is available, falling
-back to the pure-Python reader (:mod:`pdrinex._pure`). Pass ``engine="python"`` or
-``engine="cpp"`` to choose explicitly.
+RINEX files are read by the C++ core when it is installed (``pip install "pdrinex[compiled]"``,
+which adds the ``pdrinex-compiled`` distribution), falling back to the pure-Python reader
+(:mod:`pdrinex._pure`). Pass ``engine="python"`` or ``engine="cpp"`` to choose explicitly.
 """
 
 from __future__ import annotations
 
+import warnings
 from importlib.metadata import PackageNotFoundError, version
 from os import PathLike, fspath
 from typing import Literal
@@ -16,10 +17,25 @@ import pandas as pd
 from . import _pure
 from ._pure import pdrinex
 
-try:
-    from . import _core
-except ImportError:  # extension not built (e.g. a source checkout without a build)
-    _core = None
+CORE_API_VERSION = 1  # the compiled core's interface level this pdrinex expects
+
+
+def _load_core():
+    """The compiled core module (pdrinex_compiled._core), or None if it is not usable."""
+    try:
+        from pdrinex_compiled import _core as core
+    except ImportError:  # pdrinex[compiled] not installed: pure-Python engine
+        return None
+    if getattr(core, "API_VERSION", None) != CORE_API_VERSION:
+        warnings.warn(
+            f"pdrinex-compiled has API version {getattr(core, 'API_VERSION', None)}, pdrinex "
+            f"needs {CORE_API_VERSION}: using the pure-Python engine. Install matching versions "
+            f'(pip install -U "pdrinex[compiled]").', RuntimeWarning, stacklevel=2)
+        return None
+    return core
+
+
+_core = _load_core()
 
 try:
     __version__ = version("pdrinex")
@@ -38,7 +54,7 @@ def _use_cpp(engine: Engine) -> bool:
         raise ValueError(f"engine must be 'auto', 'cpp' or 'python', not {engine!r}")
     if _core is None:
         if engine == "cpp":
-            raise ImportError("pdrinex was installed without its C++ extension (pdrinex._core)")
+            raise ImportError('the compiled core is not installed: pip install "pdrinex[compiled]"')
         return False
     return True
 

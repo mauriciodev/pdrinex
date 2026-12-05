@@ -25,24 +25,26 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 | `src/pdrinex/_pure.py` | Pure-Python reader (RINEX 2/3 OBS and NAV, RINEX 4 NAV, SP3), built from pieces shared across versions. **Correctness reference** and fallback (`engine="python"`). |
 | `src/pdrinex/_frames.py` | Builds the public DataFrames from `_core` output. |
 | `src/pdrinex/hatanaka.py` | Hatanaka (CRINEX 1.0/3.0) API and CLI; pure-Python + NumPy decoder (reference), C++ one used when installed. |
-| `cpp/rinex_reader.cpp` | C++20 + pybind11 core, built as `pdrinex._core`. Reads RINEX 2/3 OBS and NAV; backs `read_obs` / `read_nav` by default. Python bindings. |
-| `cpp/crinex.cpp`, `cpp/common.hpp` | C++ CRINEX decoder (`_core.crinex_decode`); text helpers and `ParseError` shared with the reader. |
+| `compiled/cpp/rinex_reader.cpp` | C++20 + pybind11 core, built as `pdrinex_compiled._core` (seen as `pdrinex._core`). Reads RINEX 2/3 OBS and NAV; backs `read_obs` / `read_nav` when installed. Python bindings, `API_VERSION`. |
+| `compiled/cpp/crinex.cpp`, `common.hpp` | C++ CRINEX decoder (`_core.crinex_decode`); text helpers and `ParseError` shared with the reader. |
 | `tools/sanitize_check.py` | Runs a sanitizer-built `_core` over fixtures and truncated inputs. |
 | `tests/`, `tests/data/` | pytest suite and small fixtures. |
 | `benchmarks/bench.py` | Times the readers and reports peak RSS on full-size files. |
 | `examples/` | Jupyter notebooks on real RBMC data (`uv run --group examples jupyter lab examples/`). Edit `.ipynb` with Python scripts, not the Edit tool; `examples/data/` is gitignored. |
 | `test_data/` | Full-size RINEX 2 sample files for station RJNI (not shipped in the sdist). |
 | `bench_data/` | Gitignored; full-size files restored from history for benchmarks (`docs/development.md`). |
-| `CMakeLists.txt`, `pyproject.toml` | scikit-build-core + CMake build; version from git tags. |
+| `pyproject.toml` | `pdrinex`: pure Python (hatchling); extra `compiled` adds `pdrinex-compiled`; uv workspace. |
+| `compiled/` | `pdrinex-compiled` distribution: `CMakeLists.txt`, `cpp/`, `src/pdrinex_compiled/` (scikit-build-core). |
 | `bnc_analyzer/` | Standalone BNC `.ppp` → xlsx script. Unrelated; leave alone unless asked. |
 ## Quick commands
 
 ```bash
-uv sync                               # build + install into .venv
-uv sync --reinstall-package pdrinex   # after C++ changes
-uv run pytest                         # tests (offline)
-uv run pytest -m network              # tests on real RBMC data (downloads once, then cached)
-uv build                              # sdist + wheel
+uv sync                                        # install into .venv, building the C++ core
+uv sync --reinstall-package pdrinex-compiled   # after C++ changes
+uv run pytest                                  # tests (offline)
+uv run --exact --no-group core pytest          # tests as a pure-Python install (then uv sync)
+uv run pytest -m network                       # tests on real RBMC data (downloaded once, cached)
+uv build && uv build --package pdrinex-compiled  # sdists + wheels of both distributions
 ```
 
 ## Rules
@@ -57,6 +59,9 @@ uv build                              # sdist + wheel
 - Keep the public Python API stable; if it changes, update `README.md` and these docs.
 - C++20; follow the memory-safety rules in `docs/architecture.md`. No dependencies beyond
   pybind11/NumPy. Keep the build warning-free and run the sanitizer check after parser changes.
+- pdrinex must work without the compiled core (pure-Python install): everything in `_core` has a
+  pure-Python equivalent that gives the same results, and tests needing the core are marked
+  `core`. Changing what pdrinex calls in `_core` means bumping `API_VERSION` on both sides.
 - Python ≥ 3.11, type hints and docstrings on the public API.
 - Small, focused commits. Never commit build artifacts (`build/`, `*.so`, wheels, `_version.py`).
 

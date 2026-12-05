@@ -2,6 +2,8 @@
 
 import subprocess
 import sys
+
+import pytest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -29,6 +31,7 @@ def test_times_each_given_file():
     assert "(3 rows)" in lines[2]  # three nav records in the fixture
 
 
+@pytest.mark.core
 def test_engines_give_same_row_counts():
     rows = {}
     for engine in ("cpp", "python"):

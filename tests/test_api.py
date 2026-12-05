@@ -66,6 +66,7 @@ def test_read_obs_fixed_columns_large_values_and_blanks(engine):
     assert r01["S2P"] == pytest.approx(41.100)
 
 
+@pytest.mark.core
 def test_read_obs_engines_agree_exactly():
     cpp = pdrinex.read_obs(OBS, engine="cpp")
     py = pdrinex.read_obs(OBS, engine="python")
@@ -100,6 +101,7 @@ def test_read_nav(engine):
     assert all(len(e) == 28 for e in df["ephemeris"])
 
 
+@pytest.mark.core
 def test_read_nav_cpp_values_are_floats():
     df = pdrinex.read_nav(NAV, engine="cpp")
     e19 = df[df["satellite"] == "E19"]["ephemeris"].iloc[0]
@@ -118,6 +120,7 @@ def test_read_nav_python_keeps_strings_and_signs():
     ]
 
 
+@pytest.mark.core
 def test_read_nav_engines_agree_on_values():
     cpp = pdrinex.read_nav(NAV, engine="cpp")
     py = pdrinex.read_nav(NAV, engine="python")
@@ -146,15 +149,44 @@ def test_auto_falls_back_to_python_without_extension(monkeypatch):
     df = pdrinex.read_obs(OBS)
     # The Python reader's dtype: what pandas infers from datetimes ([us] on pandas 3, [ns] on 2).
     assert df["epoch"].dtype == pd.Series([datetime(2021, 3, 9)]).dtype
-    with pytest.raises(ImportError, match="without its C\\+\\+ extension"):
+    with pytest.raises(ImportError, match=r'pip install "pdrinex\[compiled\]"'):
         pdrinex.read_obs(OBS, engine="cpp")
 
 
+def test_core_comes_from_pdrinex_compiled_with_matching_api():
+    if pdrinex._core is None:
+        pytest.skip("compiled core not installed")
+    import pdrinex_compiled
+
+    assert pdrinex._core is pdrinex_compiled._core
+    assert pdrinex_compiled.API_VERSION == pdrinex.CORE_API_VERSION
+
+
+def test_core_with_other_api_version_is_ignored_with_a_warning(monkeypatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("pdrinex_compiled")
+    fake._core = types.SimpleNamespace(API_VERSION=pdrinex.CORE_API_VERSION + 1)
+    monkeypatch.setitem(sys.modules, "pdrinex_compiled", fake)
+    with pytest.warns(RuntimeWarning, match="using the pure-Python engine"):
+        assert pdrinex._load_core() is None
+
+
+def test_missing_core_means_pure_python(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pdrinex_compiled", None)  # import fails
+    assert pdrinex._load_core() is None
+
+
+@pytest.mark.core
 def test_cpp_read_nav_rejects_obs_file():
     with pytest.raises(ValueError, match="not a RINEX navigation file"):
         pdrinex.read_nav(OBS, engine="cpp")
 
 
+@pytest.mark.core
 def test_cpp_read_obs_rejects_nav_file():
     with pytest.raises(RuntimeError, match="not a RINEX observation file"):
         pdrinex.read_obs(NAV, engine="cpp")

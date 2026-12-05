@@ -1,4 +1,5 @@
-// RINEX 2/3 OBS and NAV reader and Python bindings (C++20, pybind11).
+// RINEX 2/3 OBS and NAV reader and Python bindings (C++20, pybind11), built as
+// pdrinex_compiled._core (the pdrinex-compiled distribution, installed by pdrinex[compiled]).
 // The CRINEX (Hatanaka) decoder is in crinex.cpp; shared helpers in common.hpp.
 //
 // Memory-safety rules for this file:
@@ -600,6 +601,8 @@ py::bytes crinex_decode_py(const py::bytes &data) {
 
 PYBIND11_MODULE(_core, m) {
     m.doc() = "RINEX 2/3 OBS + NAV reader and CRINEX decoder (C++20/pybind11)";
+    // Interface level checked by pdrinex: bump it when a function pdrinex calls changes.
+    m.attr("API_VERSION") = 1;
     // Malformed CRINEX input: a ValueError subclass whose message starts with "line N: ".
     py::register_exception<CrinexFailure>(m, "CrinexError", PyExc_ValueError);
     m.def("crinex_decode", &crinex_decode_py, py::arg("data"),

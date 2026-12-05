@@ -48,6 +48,7 @@ def test_decodes_to_reference(crx, rnx, engine):
     assert norm(out) == norm((DATA / rnx).read_text())
 
 
+@pytest.mark.core
 @pytest.mark.parametrize("name", FIXTURES)
 def test_engines_give_identical_bytes(name):
     data = (DATA / name).read_bytes()
@@ -65,6 +66,7 @@ def test_crlf_input(engine):
     assert norm(out) == norm((DATA / "obs_rnx2.21o").read_text())
 
 
+@pytest.mark.core
 def test_auto_uses_cpp_when_installed_and_python_otherwise(monkeypatch):
     data = (DATA / "obs_rnx3.crx").read_bytes()
     calls = []
@@ -74,7 +76,7 @@ def test_auto_uses_cpp_when_installed_and_python_otherwise(monkeypatch):
     assert calls == [1]
     monkeypatch.setattr(pdrinex, "_core", None)
     assert hatanaka.decode_bytes(data) == ref  # pure-Python fallback
-    with pytest.raises(ImportError, match="without its C\\+\\+ extension"):
+    with pytest.raises(ImportError, match=r'pip install "pdrinex\[compiled\]"'):
         hatanaka.decode_bytes(data, engine="cpp")
 
 
@@ -161,6 +163,7 @@ def test_value_too_large(engine):
         hatanaka.decompress(b"\n".join(lines), engine=engine)
 
 
+@pytest.mark.core
 @pytest.mark.parametrize("name", FIXTURES)
 def test_engines_agree_on_every_truncation(name):
     """Cut the file at many points after the header: both engines must decode the same text
@@ -207,6 +210,7 @@ def crinex3(epoch_lines_and_sats: list[bytes]) -> bytes:
     return b"\n".join(header + epoch_lines_and_sats) + b"\n"
 
 
+@pytest.mark.core
 def test_random_arcs_and_clock_match_between_engines():
     """Random arcs of every order (with restarts, blanks, flags and clock arcs): the C++
     decoder must match the NumPy reference exactly."""

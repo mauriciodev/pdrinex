@@ -11,7 +11,7 @@ separate functions, so a new version only adds what differs:
   ``_nav_fields``; RINEX 4 record headers (``> EPH ...``) are handled in ``_nav_rnx3``.
 - Times: ``_make_time``; satellite IDs: ``_normalize_sat``.
 
-The C++ core (``cpp/rinex_reader.cpp``) follows the same conventions, and the tests check that
+The C++ core (``compiled/cpp/rinex_reader.cpp``) follows the same conventions, and the tests check that
 both engines give the same DataFrames.
 """
 

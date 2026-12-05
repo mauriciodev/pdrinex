@@ -1,10 +1,21 @@
 # pdrinex
-Fast GNSS file readers (RINEX 2/3, SP3) that return pandas DataFrames, with a C++20 core.
+Fast GNSS file readers (RINEX 2/3, SP3, Hatanaka) that return pandas DataFrames, with an
+optional C++20 core.
 
 ## Install
 ```bash
-pip install pdrinex        # once published; for now, from a clone: uv sync
+pip install pdrinex              # pure Python (NumPy + pandas): installs anywhere
+pip install "pdrinex[compiled]"  # + the C++ core: ~6x faster reading, ~13x faster Hatanaka
 ```
+Both work once published. The `compiled` extra adds the `pdrinex-compiled` package; pdrinex uses
+it automatically when it is installed (`engine="auto"`), and the results are the same.
+Until the first release, install from GitHub (the core builds from source: needs a C++20
+compiler; pip fetches CMake):
+```bash
+pip install "pdrinex @ git+https://github.com/mauriciodev/pdrinex" \
+            "pdrinex-compiled @ git+https://github.com/mauriciodev/pdrinex#subdirectory=compiled"
+```
+From a clone: `uv sync` (builds the core too).
 
 ## Example usage
 ```python

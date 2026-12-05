@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(pdrinex LANGUAGES CXX)
+project(pdrinex_compiled LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,4 +33,4 @@ if(PDRINEX_SANITIZE AND NOT MSVC)
     target_link_options(_core PRIVATE -fsanitize=address,undefined)
 endif()
 
-install(TARGETS _core LIBRARY DESTINATION pdrinex)
+install(TARGETS _core LIBRARY DESTINATION pdrinex_compiled)

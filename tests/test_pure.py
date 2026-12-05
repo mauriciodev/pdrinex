@@ -35,6 +35,7 @@ def write(tmp_path, name, lines):
 # ------------------------------------------------------------------ RINEX 2 OBS
 
 
+@pytest.mark.core
 def test_rinex2_obs_matches_cpp_exactly():
     cpp = pdrinex.read_obs(OBS2, engine="cpp")
     py = pdrinex.read_obs(OBS2, engine="python")
@@ -71,6 +72,7 @@ def obs_line(*values):
     return "".join(f"{v:14.3f}  " if v is not None else " " * 16 for v in values).rstrip()
 
 
+@pytest.mark.core
 def test_rinex2_obs_old_style_ids_and_two_digit_years(tmp_path):
     rows = [obs_line(*range(1, 6)), obs_line(*range(6, 11)), obs_line(*range(11, 16)),
             obs_line(16, 17)]
@@ -132,6 +134,7 @@ def test_rinex2_obs_errors_name_the_line(tmp_path):
 # ------------------------------------------------------------------ RINEX 2 NAV
 
 
+@pytest.mark.core
 @pytest.mark.parametrize("path, system", [(NAV2_GPS, "G"), (NAV2_GLO, "R")])
 def test_rinex2_nav_matches_cpp(path, system):
     cpp = pdrinex.read_nav(path, engine="cpp")

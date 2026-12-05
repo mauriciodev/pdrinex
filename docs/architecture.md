@@ -12,10 +12,14 @@ pdrinex.read_nav(path, engine="auto")
    └── "python" ── _pure.read_nav
 
 pdrinex.read_sp3(path) ── _pure.read_sp3     (no C++ SP3 reader yet)
+
+pdrinex._core = pdrinex_compiled._core  (pdrinex-compiled, from pdrinex[compiled]; else None)
 ```
 
-- `engine="auto"` uses the C++ core and falls back to `_pure` only when the extension is not
-  installed; `engine="cpp"` raises instead of falling back.
+- `engine="auto"` uses the C++ core and falls back to `_pure` only when the core is not
+  installed (or its `API_VERSION` differs: warning); `engine="cpp"` raises instead of falling
+  back. The core is a separate distribution (`compiled/`), so `pip install pdrinex` is pure
+  Python and never needs a compiler.
 - Both engines read RINEX 2 and 3 OBS and NAV and give identical OBS DataFrames and `attrs`
   (fixtures and the full RJNI days, RINEX 2: 1,309,997 rows, RINEX 3: 1,788,002 rows), except
   epoch resolution: `datetime64[ns]` (C++) vs `datetime64[us]` (Python, rounded to the
@@ -114,14 +118,14 @@ Epochs with event flags 2–6 are skipped along with their special records.
 the NumPy one; both give byte-identical output (tested on fixtures, every truncation of them,
 random arcs, and full days).
 
-### C++ (`cpp/crinex.cpp`, `_core.crinex_decode(bytes) -> bytes`)
+### C++ (`compiled/cpp/crinex.cpp`, `_core.crinex_decode(bytes) -> bytes`)
 
 One sequential pass, with state per (satellite, observation type): the arc (order, current
 difference order, last epoch, up to 10 differences) and the satellite's flags of its last
 epoch. Differences use `uint64_t`, so wraparound is defined and exact. Errors are
 `_core.CrinexError` (a `ValueError`), turned into `hatanaka.CrinexError` with the line number.
 The GIL is released while decoding. Helpers shared with the RINEX reader are in
-`cpp/common.hpp`.
+`compiled/cpp/common.hpp`.
 
 ### Python (`src/pdrinex/hatanaka.py`)
 

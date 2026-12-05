@@ -1,11 +1,11 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "pybind11>=2.12", "setuptools-scm>=8"]
-build-backend = "scikit_build_core.build"
+requires = ["hatchling>=1.26", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
 
 [project]
 name = "pdrinex"
 dynamic = ["version"]
-description = "Fast GNSS file readers (RINEX, SP3) returning pandas DataFrames, with a C++ core"
+description = "Fast GNSS file readers (RINEX, SP3, Hatanaka) returning pandas DataFrames, with an optional C++ core"
 authors = [{ name = "Mauricio de Paulo" }]
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,34 +16,50 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
-    "Programming Language :: C++",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Scientific/Engineering :: GIS",
 ]
 
+[project.optional-dependencies]
+# The C++ core (RINEX reader ~6x, Hatanaka decoder ~13x faster), a separate distribution:
+# pip install "pdrinex[compiled]". pdrinex checks its API_VERSION at import.
+compiled = ["pdrinex-compiled"]
+
 [project.urls]
 Homepage = "https://github.com/mauriciodev/pdrinex"
 
 [dependency-groups]
-dev = ["pytest>=8", "pybind11>=2.12"]  # pybind11 here for plain-CMake builds and editor headers
+dev = ["pytest>=8"]
+# The compiled core, built from compiled/ (uv workspace). Default group, so `uv sync` builds it;
+# `uv run --no-group core pytest` tests the pure-Python install. pybind11 for plain CMake builds.
+core = ["pdrinex-compiled", "pybind11>=2.12"]
 examples = ["jupyterlab", "matplotlib"]  # examples/*.ipynb: uv run --group examples jupyter lab
 
-[tool.scikit-build]
-minimum-version = "build-system.requires"
-cmake.build-type = "Release"
-wheel.packages = ["src/pdrinex"]
-wheel.expand-macos-universal-tags = true
-metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
-sdist.include = ["src/pdrinex/_version.py"]
-sdist.exclude = ["test_data/", "bnc_analyzer/", ".claude/"]
+[tool.uv]
+default-groups = ["dev", "core"]
 
-[tool.setuptools_scm]
-version_file = "src/pdrinex/_version.py"
-fallback_version = "0.0.0"
+[tool.uv.workspace]
+members = ["compiled"]
+
+[tool.uv.sources]
+pdrinex-compiled = { workspace = true }
+
+[tool.hatch.version]
+source = "vcs"
+raw-options = { fallback_version = "0.0.0" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pdrinex"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["test_data/", "bnc_analyzer/", ".claude/", "compiled/", "examples/data/", "bench_data/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Network tests are opt-in: `uv run pytest -m network` (a later -m overrides this one).
 addopts = "-m 'not network'"
-markers = ["network: downloads real data (RBMC/IBGE); cached, see tests/rbmc.py"]
+markers = [
+    "network: downloads real data (RBMC/IBGE); cached, see tests/rbmc.py",
+    "core: needs the compiled core (pdrinex-compiled); skipped when it is not installed",
+]
