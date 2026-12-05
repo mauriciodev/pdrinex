@@ -59,3 +59,10 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 ## 7. Performance (after 0.1.0)
 - [ ] Columnar C++ output as NumPy arrays (see `architecture.md`, "Target"), shipped in
       0.2 behind the same public API.
+
+## 8. Hatanaka (compact RINEX) support (later)
+- [ ] Read Hatanaka-compressed observations (`.crx`, RINEX 2 `.YYd`) directly, decompressing in
+      C++ as part of parsing.
+- [ ] Network tests on the real RBMC observation files (`rjni0681.21d`), checked against the
+      decompressed `test_data/rjni0681.21o`.
+- [ ] Then drop `test_data/rjni0681.21*`: the cached RBMC downloader supplies all of them.
