@@ -86,4 +86,21 @@ Epochs with event flags 2–6 are skipped along with their special records.
 - NAV still goes through per-record dicts; fine for nav file sizes.
 - RINEX 4 is not supported beyond skipping NAV `>` record headers (see `roadmap.md`).
 - LLI/SSI flags and receiver clock offsets are read past, not returned.
-- Hatanaka (CRINEX) input is detected and rejected with a clear error.
+- Hatanaka (CRINEX) input is detected and rejected with a clear error. Decode it first with
+  `pdrinex.hatanaka` (below).
+
+## Hatanaka decoder (`src/pdrinex/hatanaka.py`)
+
+Pure Python + NumPy, independent of `_core`; CRINEX 1.0 and 3.0 to RINEX text.
+
+- Pass 1, a per-line loop kept small: repairs epoch lines (text differences), echoes event
+  records, decodes the clock, and splits each satellite line into tokens and a flag diff.
+- Pass 2, vectorized over the whole file:
+  - Tokens become int64 values; `n&value` starts an arc of order n.
+  - `_rebuild_arcs` sorts by (series, epoch) and undoes the differences with segmented
+    suffix cumsums. int64 wraparound is exact, so no overflow handling is needed.
+  - `_value_text` writes F14.3 text from integers through a 3-digit lookup table (no floats).
+  - Flags are a byte matrix filled forward along each satellite's epoch chain. In CRINEX 1.0,
+    a blank observation blanks its flags, and that blank is the base for the next epoch.
+- Errors are `CrinexError(ValueError)` and carry the input line number.
+- Needs NumPy ≥ 2.3 (`numpy.strings.slice`).

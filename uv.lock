@@ -293,7 +293,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
 ]
 

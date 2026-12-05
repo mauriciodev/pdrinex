@@ -1,0 +1,222 @@
+"""Tests for the pure-Python Hatanaka (compact RINEX) decoder, pdrinex.hatanaka.
+
+Fixtures obs_rnx2.21d / obs_rnx3.crx are the first 3 epochs of real RBMC compact files;
+their references obs_rnx2.21o / obs_rnx3.rnx are the first 3 epochs of the matching
+original RINEX files.
+"""
+
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pdrinex import hatanaka
+from pdrinex.hatanaka import CrinexError, _fmt_scaled, _rebuild_arcs, _repair, _value_text
+
+DATA = Path(__file__).parent / "data"
+
+
+def norm(text: str) -> list[str]:
+    return [line.rstrip() for line in text.splitlines()]
+
+
+# ------------------------------------------------------------------ real fixtures
+
+
+@pytest.mark.parametrize("crx, rnx", [
+    ("obs_rnx2.21d", "obs_rnx2.21o"),   # CRINEX 1.0 / RINEX 2.11
+    ("obs_rnx3.crx", "obs_rnx3.rnx"),   # CRINEX 3.0 / RINEX 3.04
+])
+def test_decodes_to_reference(crx, rnx):
+    assert norm(hatanaka.decompress(DATA / crx)) == norm((DATA / rnx).read_text())
+
+
+def test_accepts_bytes():
+    data = (DATA / "obs_rnx3.crx").read_bytes()
+    assert hatanaka.decompress(data) == hatanaka.decompress(DATA / "obs_rnx3.crx")
+
+
+def test_crlf_input():
+    data = (DATA / "obs_rnx2.21d").read_bytes().replace(b"\n", b"\r\n")
+    assert norm(hatanaka.decompress(data)) == norm((DATA / "obs_rnx2.21o").read_text())
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("x.crx", "x.rnx"), ("rjni0681.21d", "rjni0681.21o"), ("RJNI0681.21D", "RJNI0681.21O"),
+])
+def test_decompress_file_default_names(tmp_path, name, expected):
+    src = tmp_path / name
+    src.write_bytes((DATA / "obs_rnx3.crx").read_bytes())
+    out = hatanaka.decompress_file(src)
+    assert out == tmp_path / expected
+    assert out.read_text() == hatanaka.decompress(src)
+
+
+def test_decompress_file_unknown_suffix_appends_rnx(tmp_path):
+    src = tmp_path / "data.bin"
+    src.write_bytes((DATA / "obs_rnx3.crx").read_bytes())
+    assert hatanaka.decompress_file(src) == tmp_path / "data.bin.rnx"
+
+
+def test_command_line_handles_gzip_and_errors(tmp_path, capsys):
+    import gzip
+
+    gz = tmp_path / "RJNI_test.crx.gz"
+    gz.write_bytes(gzip.compress((DATA / "obs_rnx3.crx").read_bytes()))
+    bad = tmp_path / "plain.rnx"
+    bad.write_bytes((DATA / "obs_rnx3.rnx").read_bytes())
+    assert hatanaka.main([str(gz), str(bad)]) == 1  # one file failed
+    out = tmp_path / "RJNI_test.rnx"
+    assert norm(out.read_text()) == norm((DATA / "obs_rnx3.rnx").read_text())
+    captured = capsys.readouterr()
+    assert f"-> {out}" in captured.out
+    assert "not a compact RINEX" in captured.err
+
+
+def test_command_line_output_option(tmp_path):
+    dst = tmp_path / "out.21o"
+    assert hatanaka.main([str(DATA / "obs_rnx2.21d"), "-o", str(dst)]) == 0
+    assert norm(dst.read_text()) == norm((DATA / "obs_rnx2.21o").read_text())
+
+
+def test_is_crinex():
+    assert hatanaka.is_crinex((DATA / "obs_rnx3.crx").read_bytes().splitlines()[0])
+    assert not hatanaka.is_crinex((DATA / "obs_rnx3.rnx").read_text().splitlines()[0])
+
+
+# ------------------------------------------------------------------ errors
+
+
+def test_rejects_plain_rinex():
+    with pytest.raises(CrinexError, match="line 1: not a compact RINEX"):
+        hatanaka.decompress(DATA / "obs_rnx3.rnx")
+
+
+def test_difference_without_arc_start_reports_line():
+    lines = (DATA / "obs_rnx3.crx").read_bytes().splitlines()
+    i = next(k for k, l in enumerate(lines) if l.startswith(b"3&22953502063"))
+    lines[i] = lines[i][2:]  # drop the "3&" arc start of C19's first value
+    with pytest.raises(CrinexError, match=f"line {i + 1}: difference without arc"):
+        hatanaka.decompress(b"\n".join(lines))
+
+
+def test_bad_value_reports_line():
+    lines = (DATA / "obs_rnx2.21d").read_bytes().splitlines()
+    i = next(k for k, l in enumerate(lines) if l.startswith(b"3&27322943008"))
+    lines[i] = b"3&2732x943008" + lines[i][13:]
+    with pytest.raises(CrinexError, match=f"line {i + 1}: bad value"):
+        hatanaka.decompress(b"\n".join(lines))
+
+
+@pytest.mark.parametrize("name", ["obs_rnx2.21d", "obs_rnx3.crx"])
+def test_truncated_input_raises_crinex_error(name):
+    data = (DATA / name).read_bytes()
+    header_end = data.index(b"END OF HEADER")
+    for cut in range(header_end, len(data), 97):  # cut anywhere after the header
+        try:
+            hatanaka.decompress(data[:cut])
+        except CrinexError:
+            pass  # truncated epochs are reported; cuts at epoch boundaries decode fine
+
+
+def test_event_records_are_echoed():
+    lines = (DATA / "obs_rnx2.21d").read_bytes().splitlines()
+    header_end = next(k for k, l in enumerate(lines) if b"END OF HEADER" in l) + 1
+    # Second epoch: replace its difference line by the full line (events reset the text).
+    first = _repair(b"", lines[header_end])
+    nsat = int(first[29:32])
+    second_at = header_end + 2 + nsat
+    full_second = b"&" + _repair(first, lines[second_at])[1:]
+    event = [b"&21  3  9  0  0 10.0000000  4  1",
+             b"inserted comment                                            COMMENT"]
+    data = b"\n".join(lines[:second_at] + event + [full_second] + lines[second_at + 1:])
+    out = norm(hatanaka.decompress(data))
+    ref = norm((DATA / "obs_rnx2.21o").read_text())
+    i = out.index(" 21  3  9  0  0 10.0000000  4  1")
+    assert out[i + 1] == event[1].decode()
+    assert out[:i] + out[i + 2:] == ref
+
+
+# ------------------------------------------------------------------ building blocks
+
+
+def naive_rebuild(tokens):
+    """Reference: decode one series sequentially, straight from the format description.
+
+    tokens: list of (order or None, value); order starts an arc."""
+    out, d, n, k = [], [], 0, 0
+    for order, v in tokens:
+        if order is not None:
+            n, k, d = order, 0, [v]
+        else:
+            cur = [v]
+            if k < n:
+                k += 1
+                for j in range(k):
+                    cur.append(cur[j] + d[j])
+            else:
+                for j in range(k):
+                    cur.append(cur[j] + d[j + 1])
+            d = cur
+        out.append(d[-1])
+    return out
+
+
+def test_rebuild_arcs_matches_sequential_reference():
+    rng = random.Random(7)
+    series, epochs, orders, vals, expected = [], [], [], [], []
+    for sid in range(40):
+        ep, toks = 0, []
+        for _arc in range(rng.randint(1, 4)):
+            n = rng.randint(1, 5)
+            length = rng.randint(1, 30)
+            toks.append((n, rng.randint(-10**11, 10**11)))
+            toks += [(None, rng.randint(-10**6, 10**6)) for _ in range(length - 1)]
+        for j, (o, v) in enumerate(toks):
+            series.append(sid)
+            epochs.append(j)  # consecutive epochs; arcs restart via the order marker
+            orders.append(-1 if o is None else o)
+            vals.append(v)
+        expected.append(naive_rebuild(toks))
+    # Interleave series as in a file (epoch-major order).
+    order = sorted(range(len(series)), key=lambda k: (epochs[k], series[k]))
+    s = np.array(series)[order]
+    e = np.array(epochs)[order]
+    o = np.array(orders)[order]
+    v = np.array(vals, dtype=np.int64)[order]
+    got = _rebuild_arcs(s, e, o, v, np.zeros(len(s), np.int64), np.ones(1, np.int64))
+    for sid in range(40):
+        assert got[s == sid].tolist() == expected[sid]
+
+
+def test_value_text_matches_fortran_f14_3():
+    rng = np.random.default_rng(3)
+    values = np.concatenate([
+        rng.integers(-10**9, 10**12, 20000),
+        [0, 1, -1, 5, -5, 999, -999, 1000, -1000, 10**12, -(10**12) + 1],
+    ])
+    text = _value_text(values)
+    for v, row in zip(values.tolist(), text):
+        sign = "-" if v < 0 else ""
+        whole, frac = divmod(abs(v), 1000)
+        assert row.tobytes().decode() == f"{sign}{whole}.{frac:03d}".rjust(14)
+
+
+def test_value_text_rejects_too_large():
+    with pytest.raises(CrinexError, match="too large"):
+        _value_text(np.array([10**13]))
+
+
+@pytest.mark.parametrize("value, expected", [
+    (0, b"     .000000000"), (2000, b"     .000002000"), (-2000, b"    -.000002000"),
+    (1_500_000_000, b"    1.500000000"), (-12_000_000_000, b"  -12.000000000"),
+])
+def test_clock_format(value, expected):
+    assert _fmt_scaled(value, 9, 15) == expected
+
+
+def test_repair():
+    assert _repair(b"abcdef", b"  X & ") == b"abXd f"  # ' ' keeps, 'X' replaces, '&' blanks
+    assert _repair(b"ab", b"   z") == b"ab z"
+    assert _repair(b"abc", b"") == b"abc"

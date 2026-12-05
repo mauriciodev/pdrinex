@@ -24,6 +24,7 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 | `src/pdrinex/__init__.py` | Public API: `read_obs`, `read_nav`, `read_sp3` → DataFrames (header in `df.attrs`). Re-exports the legacy `pdrinex` class. |
 | `src/pdrinex/_pure.py` | Original pure-Python reader. **Correctness reference** and fallback (`engine="python"`). |
 | `src/pdrinex/_frames.py` | Builds the public DataFrames from `_core` output. |
+| `src/pdrinex/hatanaka.py` | Pure-Python + NumPy Hatanaka (CRINEX 1.0/3.0) decoder and CLI. |
 | `cpp/rinex_reader.cpp` | C++20 + pybind11 core, built as `pdrinex._core`. Reads RINEX 2/3 OBS and NAV; backs `read_obs` / `read_nav` by default. |
 | `tools/sanitize_check.py` | Runs a sanitizer-built `_core` over fixtures and truncated inputs. |
 | `tests/`, `tests/data/` | pytest suite and small fixtures. |

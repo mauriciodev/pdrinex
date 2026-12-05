@@ -33,8 +33,20 @@ from pdrinex import pdrinex
 obs, header, pos = pdrinex().readRinexObs("tests/data/obs_rnx3.rnx")
 ```
 
+### Hatanaka (compact RINEX) files
+`pdrinex.hatanaka` decodes CRINEX 1.0 (RINEX 2, `.YYd`) and 3.0 (`.crx`) in pure Python with
+NumPy; no RNXCMP binaries are needed. A full 24 h, 15 s file decodes in about 1 s.
+```python
+from pdrinex import hatanaka, read_obs
+rnx = hatanaka.decompress_file("RJNI00BRA_R_20210680000_01D_15S_MO.crx")  # -> .rnx next to it
+df = read_obs(rnx)
+text = hatanaka.decompress(crx_bytes)  # bytes or path in, RINEX text out
+```
+Command line, like `CRX2RNX` (gzip'ed input accepted): `python -m pdrinex.hatanaka FILE.crx.gz`.
+
 ## Status
-Not yet released. Hatanaka-compressed and RINEX 4 files are not supported yet; see
+Not yet released. `read_obs` does not open Hatanaka files directly yet (decode them first, as
+above), and RINEX 4 files are not supported yet; see
 [docs/roadmap.md](docs/roadmap.md) and [docs/architecture.md](docs/architecture.md).
 Development setup: [docs/development.md](docs/development.md).
 

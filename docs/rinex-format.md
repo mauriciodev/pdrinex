@@ -25,5 +25,8 @@ Parsing details that are easy to get wrong.
 ## General
 
 - Handle CRLF line endings and lines whose trailing spaces were trimmed (shorter than 80 columns).
-- Compressed inputs (`.gz`, `.Z`, Hatanaka `.crx`) are a later step; keep the reader
-  input-agnostic so decompression can be added in front of it.
+- Compressed inputs (`.gz`, `.Z`) are a later step; keep the reader input-agnostic so
+  decompression can be added in front of it. Hatanaka `.crx` / `.YYd` are decoded by
+  `pdrinex.hatanaka` (see `architecture.md`).
+- CRINEX output matches CRX2RNX exactly, including its quirks: in the epoch line, the receiver
+  clock offset is written without a leading zero (`.000000002000`).

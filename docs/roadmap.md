@@ -100,15 +100,17 @@ our own C++.
       Detect format by first bytes, not extension: `1f 8b` gzip, `1f 9d` `.Z`, `PK\x03\x04` zip,
       `COMPACT RINEX FORMAT` label on the first line for Hatanaka.
 - [ ] **gzip and zip** unpacked in Python (`gzip`, `zipfile`), bytes passed to C++.
-- [ ] **CRINEX 1.0 decoder (RINEX 2)** in C++, written from the format description (check the
-      RNXCMP/`crx2rnx` license before reusing any of its code). Values are integers ×1000 with up
-      to 3rd-order differences (int64 is enough); epoch/flag lines are text changes from the
-      previous line. Output: RINEX text, fed to the normal parser.
-  - Oracle: decoding RBMC `rjni0681.21d` must reproduce `test_data/rjni0681.21o` line by line
-    (ignoring trailing spaces). Network test on the full file; small offline fixture cut from the
-    first few epochs (a cut-off CRX file is still valid).
-- [ ] **CRINEX 3.0 decoder (RINEX 3/4)**, with its own fixtures (check whether newer RBMC days
-      ship `.crx`).
+- [x] **Pure-Python CRINEX 1.0 + 3.0 decoder**, `pdrinex.hatanaka` (NumPy-vectorized; also a
+      command line, `python -m pdrinex.hatanaka`). Written from the format description, no
+      RNXCMP code (its license is "all rights reserved"). No pure-Python decoder existed: the
+      `hatanaka` PyPI package wraps the RNXCMP C tools. Output: RINEX text.
+  - Oracle met: full RBMC days decode exactly (trailing blanks aside): `rjni0681.21d` →
+    `rjni0681.21o` (591,070 lines, 1.1 s) and RBMC `dados_RINEX3` `RJNI00BRA_R_20210680000_01D_15S_MO.crx.gz`
+    → the RINEX 3 original from commit 34e0cef (186,348 lines, 1.3 s). Network tests check both by
+    SHA-256; offline fixtures `tests/data/obs_rnx2.21d` / `obs_rnx3.crx` are their first 3 epochs.
+- [ ] **`read_obs` accepts CRINEX** (and gzip) directly: detect, decode, parse.
+- [ ] **C++ CRINEX decoder** if the Python one is the bottleneck; the Python one stays as the
+      reference and the no-compiler fallback.
 - [ ] **`.Z` (Unix compress / LZW)** decompression in C++ (~150 lines; not in Python's
       standard library). Mostly for older IGS archives.
 - [ ] **Fused fast path:** decode CRX integers straight into value arrays, skipping RINEX text

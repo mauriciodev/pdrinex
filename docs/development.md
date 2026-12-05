@@ -77,7 +77,10 @@ The sdist leaves out `test_data/` and `bnc_analyzer/`.
 - Cache: `$PDRINEX_TEST_CACHE`, default `~/.cache/pdrinex-tests`. A cached archive is reused
   after its checksum is verified; a corrupted one is downloaded again. Downloads go to a temp file
   and are renamed only after the checksum matches, so an interrupted run never leaves a bad cache.
-- Use the session fixtures in `tests/conftest.py` (e.g. `rjni_2021_068`).
+- RINEX 3 files come from the `dados_RINEX3` folder, one gzip'ed compact file per station and
+  day: `.../rbmc/dados_RINEX3/<year>/<doy>/RJNI00BRA_R_<year><doy>0000_01D_15S_MO.crx.gz`.
+  `fetch_rbmc_rinex3` fetches them with the same cache rules, pinned in `KNOWN_RINEX3_FILES`.
+- Use the session fixtures in `tests/conftest.py` (`rjni_2021_068`, `rjni_2021_068_crx_gz`).
 - In CI, persist `$PDRINEX_TEST_CACHE` between runs (e.g. `actions/cache` keyed on `tests/rbmc.py`).
 - `tests/test_rbmc_cache.py` tests the cache logic offline through `file://` URLs.
 
