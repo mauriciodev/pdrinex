@@ -32,12 +32,46 @@ def test_read_obs():
     assert first["observable"].iloc[0] == pytest.approx(22953502.063)
 
 
+def _first_epoch_values(df, sat):
+    rows = df[(df["satellite"] == sat) & (df["epoch"] == df["epoch"].min())]
+    return dict(zip(rows["observableid"], rows["observable"]))
+
+
+def test_read_obs_fixed_columns_large_values_and_blanks():
+    # Regression: the reader used to strip the line before cutting 16-char fields, which
+    # dropped the first digit of values >= 1e8 and shifted fields after a blank one.
+    df = pdrinex.read_obs(OBS)
+    c19 = _first_epoch_values(df, "C19")
+    assert c19 == pytest.approx({
+        "C2I": 22953502.063, "C6I": 22953480.473,          # C7I blank
+        "L2I": 119524963.147, "L6I": 97123737.998,         # L7I blank
+        "S2I": 47.600, "S6I": 49.000,                      # S7I blank
+    })
+    r01 = _first_epoch_values(df, "R01")
+    assert r01["L1C"] == pytest.approx(106661482.985)
+    assert r01["L1P"] == pytest.approx(106661289.996)
+    assert "C3X" not in r01  # blank field
+    assert r01["S2P"] == pytest.approx(41.100)
+
+
 def test_read_nav():
     df = pdrinex.read_nav(NAV)
     assert list(df["satellite"]) == ["E31", "E19", "E21"]
     assert (df["epoch"] == datetime(2021, 3, 8, 23, 50)).all()
     # Galileo record: 8 lines, 4 values each except the first (3) and last (1-2).
     assert df["ephemeris"].iloc[0][0] == "-4.789810627699e-04"
+
+
+def test_read_nav_fixed_columns_keep_signs():
+    # Regression: stripping before cutting 19-char fields moved a '-' to the previous value.
+    df = pdrinex.read_nav(NAV)
+    e19 = df[df["satellite"] == "E19"]["ephemeris"].iloc[0]
+    assert e19[:7] == [
+        "2.220427850261e-04", "9.492850949755e-12", "0.000000000000e+00",
+        "3.100000000000e+01", "-3.043750000000e+01", "2.898335013001e-09",
+        "6.231509194799e-01",
+    ]
+    assert all(len(e) == 28 for e in df["ephemeris"])
 
 
 def test_read_sp3():

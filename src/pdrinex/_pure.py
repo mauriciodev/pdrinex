@@ -8,8 +8,17 @@ class pdrinex:
     """Splits a string in fixed parts."""
     def __init__(self):
         pass
-    def chunks(self,l, n): 
+    def chunks(self,l, n):
         return [l[i:i+n].strip() for i in range(0, len(l), n)]
+
+    """Reads up to `count` 19-char nav fields starting at column `start`, by fixed position.
+    Blank fields inside a line are kept as '' so positions don't shift; trailing blanks dropped."""
+    def navFields(self,line,start,count):
+        line=line.rstrip('\r\n')
+        values=[line[start+19*k:start+19*(k+1)].strip() for k in range(count)]
+        while values and values[-1]=='':
+            values.pop()
+        return values
 
     """Creates a pandas dataframe with columns: observable,observableid,satellite and epoch."""
     def readRinexObs(self,fileName):
@@ -48,15 +57,15 @@ class pdrinex:
                         epoch=' '.join(values[1:7])
                         currentEpoch=datetime.strptime(epoch, "%Y %m %d %H %M %S.%f")
                     else:
-                        values=self.chunks(line[3:].strip(),16)
                         sat=line[:3].strip()
-
-                        for i,observable in enumerate(values):
-                            if not observable=='' and i<len(obsIds[sat[0]]):
-                                observable=observable.split(" ")[0] #ignoring the single digit after the observable
+                        # Fixed columns: field i is a 14-char value at 3+16*i (then LLI, SSI).
+                        # Never strip the line first: that shifts every field after a blank one.
+                        for i,obsId in enumerate(obsIds[sat[0]]):
+                            observable=line[3+16*i:3+16*i+14].strip()
+                            if observable!='':
                                 data['satellite'].append(sat) #first val ex.:'C19'
                                 data['observable'].append(float(observable))
-                                data['observableid'].append(obsIds[sat[0]][i])
+                                data['observableid'].append(obsId)
                                 data['epoch'].append(currentEpoch)
         obs=pd.DataFrame(data)
         return obs,header,pos
@@ -82,7 +91,7 @@ class pdrinex:
                         headerEnded=True
                 else:
                     if line[0]!=" ": #new ephemeris
-                        values=self.chunks(line[23:].strip(),19)
+                        values=self.navFields(line,23,3)
                         sat=line[:4].strip()
                         
                         epoch=line[4:23]
@@ -92,7 +101,7 @@ class pdrinex:
                         data['ephemeris'].append(values)
                         
                     else:
-                        values=self.chunks(line[4:].strip(),19)
+                        values=self.navFields(line,4,4)
                         data['ephemeris'][-1]+=values
         obs=pd.DataFrame(data)
         return obs,header
