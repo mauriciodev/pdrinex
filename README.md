@@ -25,8 +25,8 @@ obs, header, pos = pdrinex().readRinexObs("tests/data/obs_rnx3.rnx")
 ```
 
 ## Status
-The readers currently run in pure Python. A C++17/pybind11 core (`pdrinex._core`) is built and
-shipped but still experimental; see [docs/roadmap.md](docs/roadmap.md) and
+The readers currently run in pure Python. A C++20/pybind11 core (`pdrinex._core`, RINEX 2/3 OBS
+and NAV) is built and shipped but not yet behind the public API; see [docs/roadmap.md](docs/roadmap.md) and
 [docs/architecture.md](docs/architecture.md). Development setup: [docs/development.md](docs/development.md).
 
 ## BNC Analyzer

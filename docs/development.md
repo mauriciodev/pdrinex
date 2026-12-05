@@ -25,6 +25,25 @@ cmake --build build -j
 
 pybind11 comes from `build-system.requires`; the build never downloads anything itself.
 
+## Memory safety checks
+
+Build `_core` with AddressSanitizer + UndefinedBehaviorSanitizer and standard-library bounds
+checks, then run it over every fixture, the full files in `test_data/`, and ~400 truncation
+points per fixture (Linux, GCC):
+
+```bash
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPDRINEX_SANITIZE=ON -DPDRINEX_HARDEN=ON \
+      -Dpybind11_DIR="$(uv run python -m pybind11 --cmakedir)"
+cmake --build build-asan -j
+LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
+ASAN_OPTIONS=detect_leaks=0 \
+uv run python tools/sanitize_check.py build-asan/_core*.so .
+```
+
+`LD_PRELOAD` is needed because Python itself is not built with the sanitizers; leak detection is
+off because CPython keeps allocations alive at exit. A clean run ends with
+`no sanitizer reports`; any memory error aborts with a report.
+
 ## Building distributions
 
 ```bash

@@ -13,7 +13,7 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 | File | Read it when |
 |------|--------------|
 | [`docs/roadmap.md`](docs/roadmap.md) | Choosing what to work on next; tick items off as they land. |
-| [`docs/architecture.md`](docs/architecture.md) | Touching the C++ core or the Python/C++ boundary. Lists known `_core` bugs. |
+| [`docs/architecture.md`](docs/architecture.md) | Touching the C++ core or the Python/C++ boundary. Has the C++ memory-safety rules and `_core` limitations. |
 | [`docs/rinex-format.md`](docs/rinex-format.md) | Writing or fixing any parser code. |
 | [`docs/development.md`](docs/development.md) | Building, testing, benchmarking, packaging. |
 
@@ -23,7 +23,8 @@ choices by parse time and peak memory on real daily files (24h, 15s/30s, multi-G
 |------|------------|
 | `src/pdrinex/__init__.py` | Public API: `read_obs`, `read_nav`, `read_sp3` → DataFrames (header in `df.attrs`). Re-exports the legacy `pdrinex` class. |
 | `src/pdrinex/_pure.py` | Original pure-Python reader. **Correctness reference.** Currently backs the public API. |
-| `cpp/rinex_reader.cpp` | C++17 + pybind11 core, built as `pdrinex._core`. Experimental; from an older prototype. |
+| `cpp/rinex_reader.cpp` | C++20 + pybind11 core, built as `pdrinex._core`. Reads RINEX 2/3 OBS and NAV; not yet behind the public API. |
+| `tools/sanitize_check.py` | Runs a sanitizer-built `_core` over fixtures and truncated inputs. |
 | `tests/`, `tests/data/` | pytest suite and small fixtures. |
 | `benchmarks/bench.py` | Times the readers and reports peak RSS on full-size files. |
 | `test_data/` | Full-size RINEX 2 sample files for station RJNI (not shipped in the sdist). |
@@ -50,7 +51,8 @@ uv build                              # sdist + wheel
 - Don't claim a speedup without before/after numbers (see `docs/development.md`).
 - Ask before large refactors of `_pure.py`: it is the correctness reference.
 - Keep the public Python API stable; if it changes, update `README.md` and these docs.
-- C++17 (C++20 only if it buys something concrete); no dependencies beyond pybind11/NumPy.
+- C++20; follow the memory-safety rules in `docs/architecture.md`. No dependencies beyond
+  pybind11/NumPy. Keep the build warning-free and run the sanitizer check after parser changes.
 - Python ≥ 3.11, type hints and docstrings on the public API.
 - Small, focused commits. Never commit build artifacts (`build/`, `*.so`, wheels, `_version.py`).
 

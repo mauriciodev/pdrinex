@@ -1,373 +1,476 @@
+// RINEX 2/3 OBS and NAV reader (C++20, pybind11).
+//
+// Memory-safety rules for this file:
+//  - Every column access goes through field(), which clips to the line and never throws.
+//  - Lines are std::string_view into one owned buffer; nothing outlives the buffer.
+//  - No raw char passed to <cctype> (UB for negative values); use the ASCII helpers below.
+//  - Numbers are parsed from bounded views; blank fields become NaN, malformed ones throw
+//    with the line number.
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
-#include <sstream>
-#include <regex>
-#include <string>
-#include <vector>
+#include <limits>
 #include <map>
-#include <cctype>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace py = pybind11;
 
-/* ----------------------------------------------------
- *  Basic Data Types
- - *----------------------------------------------------*/
-struct Observation {
+namespace {
+
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+/* ---------------------------------------------------------------- text helpers */
+
+[[nodiscard]] constexpr bool is_space(char c) { return c == ' ' || c == '\t'; }
+[[nodiscard]] constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+[[nodiscard]] constexpr std::string_view trim(std::string_view s) {
+    while (!s.empty() && is_space(s.front())) s.remove_prefix(1);
+    while (!s.empty() && is_space(s.back())) s.remove_suffix(1);
+    return s;
+}
+
+// Columns [start, start+width) of a line, clipped to the line: never throws, never reads
+// past the end. Short lines (trimmed trailing spaces) just give shorter or empty fields.
+[[nodiscard]] constexpr std::string_view field(std::string_view line, std::size_t start,
+                                               std::size_t width) {
+    if (start >= line.size()) return {};
+    return line.substr(start, width);
+}
+
+[[nodiscard]] constexpr bool is_blank(std::string_view s) { return trim(s).empty(); }
+
+class ParseError : public std::runtime_error {
+public:
+    ParseError(std::size_t line_no, const std::string &what)
+        : std::runtime_error("line " + std::to_string(line_no) + ": " + what) {}
+};
+
+// Integer field. Blank -> `blank_value`; anything else must be a whole integer.
+[[nodiscard]] int to_int(std::string_view s, std::size_t line_no, int blank_value = 0) {
+    s = trim(s);
+    if (s.empty()) return blank_value;
+    int v = 0;
+    auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc{} || ptr != s.data() + s.size())
+        throw ParseError(line_no, "bad integer '" + std::string(s) + "'");
+    return v;
+}
+
+// Floating field, accepting Fortran 'D' exponents. Blank -> NaN.
+[[nodiscard]] double to_double(std::string_view s, std::size_t line_no) {
+    s = trim(s);
+    if (s.empty()) return kNaN;
+    // Bounded local copy: lets us rewrite D->E and gives a NUL-terminated string for the
+    // strtod fallback. RINEX numeric fields are at most 19 chars.
+    char buf[40];
+    if (s.size() >= sizeof(buf)) throw ParseError(line_no, "numeric field too long");
+    std::size_t n = 0;
+    for (char c : s) buf[n++] = (c == 'D' || c == 'd') ? 'E' : c;
+    buf[n] = '\0';
+    // RINEX writes '.5' and '-.5'; both parsers below accept that.
+    double v = 0.0;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && !defined(__APPLE__)
+    const char *first = buf;
+    if (*first == '+') ++first;  // from_chars rejects a leading '+'
+    auto [ptr, ec] = std::from_chars(first, buf + n, v);
+    if (ec != std::errc{} || ptr != buf + n)
+        throw ParseError(line_no, "bad number '" + std::string(s) + "'");
+#else
+    char *end = nullptr;
+    v = std::strtod(buf, &end);
+    if (end != buf + n) throw ParseError(line_no, "bad number '" + std::string(s) + "'");
+#endif
+    return v;
+}
+
+/* ---------------------------------------------------------------- line reader */
+
+// Owns the whole file and hands out lines as views (CR stripped).
+class LineReader {
+public:
+    explicit LineReader(std::string data) : data_(std::move(data)) {}
+
+    [[nodiscard]] std::optional<std::string_view> next() {
+        if (pos_ >= data_.size()) return std::nullopt;
+        std::string_view rest(data_);
+        rest.remove_prefix(pos_);
+        std::size_t nl = rest.find('\n');
+        std::string_view line = rest.substr(0, nl);
+        pos_ += (nl == std::string_view::npos) ? rest.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        ++line_no_;
+        return line;
+    }
+
+    // Next line, or an empty line past EOF (truncated files then fail field checks, not UB).
+    [[nodiscard]] std::string_view next_or_empty() { return next().value_or(std::string_view{}); }
+
+    [[nodiscard]] std::size_t line_no() const { return line_no_; }
+
+private:
+    std::string data_;
+    std::size_t pos_ = 0;
+    std::size_t line_no_ = 0;
+};
+
+[[nodiscard]] std::string read_file(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open file: " + path);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return std::move(ss).str();
+}
+
+/* ---------------------------------------------------------------- header */
+
+struct Header {
+    std::string version;  // as written, e.g. "3.04"
+    double version_num = 0.0;
+    char file_type = ' ';  // 'O', 'N', 'G', 'E', ...
+    char system = ' ';     // satellite system column (obs: 'M', 'G', ...; nav v3: 'G', 'M', ...)
+    // Observation types per system. RINEX 2 has one list for all systems, stored under "*".
+    std::map<std::string, std::vector<std::string>> obs_types;
+};
+
+[[nodiscard]] Header parse_header(LineReader &r) {
+    Header h;
+    bool seen_version = false;
+    std::string current_sys;  // RINEX 3 OBS TYPES continuation lines
+    int rnx2_ntypes = 0;
+
+    while (auto opt = r.next()) {
+        std::string_view line = *opt;
+        std::string_view label = field(line, 60, 20);
+        if (label.starts_with("END OF HEADER")) {
+            if (!seen_version) throw ParseError(r.line_no(), "missing RINEX VERSION / TYPE");
+            if (rnx2_ntypes != 0 && h.obs_types["*"].size() != static_cast<std::size_t>(rnx2_ntypes))
+                throw ParseError(r.line_no(), "# / TYPES OF OBSERV count does not match list");
+            return h;
+        }
+        if (label.starts_with("CRINEX VERS")) {
+            throw ParseError(r.line_no(),
+                             "Hatanaka-compressed (CRINEX) files are not supported yet");
+        }
+        if (label.starts_with("RINEX VERSION / TYPE")) {
+            h.version = std::string(trim(field(line, 0, 9)));
+            h.version_num = to_double(field(line, 0, 9), r.line_no());
+            h.file_type = field(line, 20, 1).empty() ? ' ' : line[20];
+            h.system = field(line, 40, 1).empty() ? ' ' : line[40];
+            seen_version = true;
+        } else if (label.starts_with("SYS / # / OBS TYPES")) {  // RINEX 3/4
+            if (!is_blank(field(line, 0, 1))) {
+                current_sys = std::string(1, line[0]);
+                h.obs_types[current_sys].clear();
+            }
+            if (current_sys.empty()) throw ParseError(r.line_no(), "OBS TYPES without system");
+            for (std::size_t k = 0; k < 13; ++k) {
+                std::string_view t = trim(field(line, 7 + 4 * k, 3));
+                if (!t.empty()) h.obs_types[current_sys].emplace_back(t);
+            }
+        } else if (label.starts_with("# / TYPES OF OBSERV")) {  // RINEX 2
+            if (!is_blank(field(line, 0, 6))) rnx2_ntypes = to_int(field(line, 0, 6), r.line_no());
+            for (std::size_t k = 0; k < 9; ++k) {
+                std::string_view t = trim(field(line, 10 + 6 * k, 2));
+                if (!t.empty()) h.obs_types["*"].emplace_back(t);
+            }
+        }
+    }
+    throw ParseError(r.line_no(), "missing END OF HEADER");
+}
+
+/* ---------------------------------------------------------------- time */
+
+// "YYYY-MM-DD HH:MM:SS.fffffff" from fields; seconds keep 7 decimals (RINEX OBS precision).
+[[nodiscard]] std::string format_time(int year, int month, int day, int hour, int minute,
+                                      double sec) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%010.7f", year, month, day, hour,
+                  minute, sec);
+    return buf;
+}
+
+[[nodiscard]] int full_year(int yy) { return yy < 80 ? 2000 + yy : 1900 + yy; }
+
+/* ---------------------------------------------------------------- OBS */
+
+struct SatObs {
     std::string sat;
-    std::vector<double> values;
+    std::vector<double> values;  // one per obs type of the system; NaN when blank
 };
 
 struct Epoch {
     std::string time;
-    int numSats{};
-    std::vector<std::string> sats;           // for RINEX 2.x
-    std::vector<Observation> observations;
+    int flag = 0;
+    int num_sats = 0;
+    std::vector<SatObs> observations;
 };
+
+// RINEX 2 satellite IDs: blank system means GPS, blank tens digit means zero ("G 1" -> "G01").
+[[nodiscard]] std::string normalize_sat(std::string_view s) {
+    std::string out(3, '0');
+    out[0] = (s.empty() || s[0] == ' ') ? 'G' : s[0];
+    if (s.size() > 1 && s[1] != ' ') out[1] = s[1];
+    if (s.size() > 2 && s[2] != ' ') out[2] = s[2];
+    return out;
+}
+
+[[nodiscard]] const std::vector<std::string> &types_for(const Header &h, char sys,
+                                                        std::size_t line_no) {
+    if (auto it = h.obs_types.find("*"); it != h.obs_types.end()) return it->second;
+    if (auto it = h.obs_types.find(std::string(1, sys)); it != h.obs_types.end())
+        return it->second;
+    throw ParseError(line_no, std::string("no observation types for system '") + sys + "'");
+}
+
+// Skip `n` lines (event records after epoch flags 2-6).
+void skip_lines(LineReader &r, int n) {
+    for (int i = 0; i < n; ++i) (void)r.next_or_empty();
+}
+
+[[nodiscard]] std::vector<Epoch> read_obs_rnx3(LineReader &r, const Header &h) {
+    std::vector<Epoch> epochs;
+    while (auto opt = r.next()) {
+        std::string_view line = *opt;
+        if (is_blank(line)) continue;
+        if (!line.starts_with(">"))
+            throw ParseError(r.line_no(), "expected epoch line starting with '>'");
+        const std::size_t ln = r.line_no();
+        Epoch e;
+        e.flag = to_int(field(line, 31, 1), ln);
+        e.num_sats = to_int(field(line, 32, 3), ln);
+        if (e.flag > 1) {  // event: num_sats counts special records, not satellites
+            skip_lines(r, e.num_sats);
+            continue;
+        }
+        e.time = format_time(to_int(field(line, 2, 4), ln), to_int(field(line, 7, 2), ln),
+                             to_int(field(line, 10, 2), ln), to_int(field(line, 13, 2), ln),
+                             to_int(field(line, 16, 2), ln), to_double(field(line, 18, 11), ln));
+        e.observations.reserve(static_cast<std::size_t>(e.num_sats));
+        for (int s = 0; s < e.num_sats; ++s) {
+            std::string_view sl = r.next_or_empty();
+            const std::size_t sln = r.line_no();
+            std::string_view sat = field(sl, 0, 3);
+            if (sat.size() < 3 || is_space(sat[0]))
+                throw ParseError(sln, "expected satellite observation line");
+            const auto &types = types_for(h, sat[0], sln);
+            SatObs o{normalize_sat(sat), std::vector<double>(types.size(), kNaN)};
+            for (std::size_t i = 0; i < types.size(); ++i)
+                o.values[i] = to_double(field(sl, 3 + 16 * i, 14), sln);
+            e.observations.push_back(std::move(o));
+        }
+        epochs.push_back(std::move(e));
+    }
+    return epochs;
+}
+
+[[nodiscard]] std::vector<Epoch> read_obs_rnx2(LineReader &r, const Header &h) {
+    const auto &types = types_for(h, 'G', r.line_no());
+    const std::size_t lines_per_sat = (types.size() + 4) / 5;  // 5 obs per 80-col line
+    std::vector<Epoch> epochs;
+    while (auto opt = r.next()) {
+        std::string_view line = *opt;
+        if (is_blank(line)) continue;
+        const std::size_t ln = r.line_no();
+        Epoch e;
+        e.flag = to_int(field(line, 28, 1), ln);
+        e.num_sats = to_int(field(line, 29, 3), ln);
+        if (e.flag > 1) {
+            skip_lines(r, e.num_sats);
+            continue;
+        }
+        e.time = format_time(full_year(to_int(field(line, 0, 3), ln)),
+                             to_int(field(line, 3, 3), ln), to_int(field(line, 6, 3), ln),
+                             to_int(field(line, 9, 3), ln), to_int(field(line, 12, 3), ln),
+                             to_double(field(line, 15, 11), ln));
+        // Satellite list: 12 per line at col 32, continuation lines indented to col 32.
+        std::vector<std::string> sats;
+        sats.reserve(static_cast<std::size_t>(e.num_sats));
+        std::string_view sat_line = line;
+        for (int s = 0; s < e.num_sats; ++s) {
+            if (s > 0 && s % 12 == 0) sat_line = r.next_or_empty();
+            std::string_view id = field(sat_line, 32 + 3 * static_cast<std::size_t>(s % 12), 3);
+            if (is_blank(id)) throw ParseError(r.line_no(), "missing satellite in epoch list");
+            sats.push_back(normalize_sat(id));
+        }
+        e.observations.reserve(sats.size());
+        for (auto &sat : sats) {
+            SatObs o{std::move(sat), std::vector<double>(types.size(), kNaN)};
+            for (std::size_t l = 0; l < lines_per_sat; ++l) {
+                std::string_view ol = r.next_or_empty();
+                for (std::size_t k = 0; k < 5 && l * 5 + k < types.size(); ++k)
+                    o.values[l * 5 + k] = to_double(field(ol, 16 * k, 14), r.line_no());
+            }
+            e.observations.push_back(std::move(o));
+        }
+        epochs.push_back(std::move(e));
+    }
+    return epochs;
+}
+
+/* ---------------------------------------------------------------- NAV */
 
 struct NavRecord {
     std::string sat;
-    std::vector<std::vector<double>> lines;  // 8–10 lines of 4 floats each
+    std::string time;
+    std::vector<double> values;  // all broadcast values in record order; NaN when blank
 };
 
-/* ----------------------------------------------------
- *  HEADER PARSING
- - *----------------------------------------------------*/
-bool parse_header(std::ifstream &in,
-                  std::map<std::string, std::string> &header,
-                  int &rinex_version,
-                  std::string &file_type)
-{
-    std::string line;
+// Reads `count` 19-char values starting at column `start`; stops at the end of the line so
+// trailing blank fields are not appended.
+void read_nav_values(std::string_view line, std::size_t start, std::size_t count,
+                     std::size_t line_no, std::vector<double> &out) {
+    for (std::size_t k = 0; k < count; ++k) {
+        std::size_t col = start + 19 * k;
+        if (col >= line.size() || is_blank(line.substr(col))) break;
+        out.push_back(to_double(field(line, col, 19), line_no));
+    }
+}
 
-    while (std::getline(in, line)) {
-        if (line.find("END OF HEADER") != std::string::npos)
-            return true;
+// RINEX 2 nav files carry one system, given by the file type.
+[[nodiscard]] char rnx2_nav_system(char file_type) {
+    switch (file_type) {
+        case 'N': return 'G';
+        case 'G': return 'R';
+        case 'H': return 'S';
+        case 'E': return 'E';
+        case 'J': return 'J';
+        case 'C': return 'C';
+        default: return 'G';
+    }
+}
 
-        if (line.size() >= 60) {
-            std::string label = line.substr(60);
-
-            if (label.find("RINEX VERSION / TYPE") != std::string::npos) {
-                std::string v = line.substr(0, 9);
-                rinex_version = std::stoi(v);
-                header["version"] = v;
-
-                // File type (O, N, ...) at col 21
-                file_type = std::string(1, line[20]);
-                header["type"] = file_type;
+[[nodiscard]] std::vector<NavRecord> read_nav(LineReader &r, const Header &h) {
+    const bool v3 = h.version_num >= 3.0;
+    const char sys2 = rnx2_nav_system(h.file_type);
+    std::vector<NavRecord> records;
+    while (auto opt = r.next()) {
+        std::string_view line = *opt;
+        const std::size_t ln = r.line_no();
+        if (is_blank(line)) continue;
+        if (v3) {
+            if (line.starts_with(">")) continue;  // RINEX 4 record header: next line is the record
+            if (!is_space(line[0])) {             // new record: sat ID in col 0
+                NavRecord rec;
+                rec.sat = normalize_sat(field(line, 0, 3));
+                rec.time = format_time(to_int(field(line, 4, 4), ln), to_int(field(line, 9, 2), ln),
+                                       to_int(field(line, 12, 2), ln), to_int(field(line, 15, 2), ln),
+                                       to_int(field(line, 18, 2), ln),
+                                       to_double(field(line, 21, 2), ln));
+                read_nav_values(line, 23, 3, ln, rec.values);
+                records.push_back(std::move(rec));
+                continue;
             }
-        }
-    }
-    return false;
-}
-
-/* ====================================================
- *  RINEX OBS PARSING
- = *=====================================================*/
-
-/* -----------------------------------------
- *  RINEX 3.x epoch
- - *-----------------------------------------*/
-Epoch parse_epoch_rnx3(const std::string &line) {
-    Epoch e;
-    std::regex epochRegex(
-        R"(^>\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d\.]+)\s+\d+\s+(\d+))"
-    );
-
-    std::smatch m;
-    if (std::regex_search(line, m, epochRegex)) {
-        std::ostringstream t;
-        t << m[1] << "-" << m[2] << "-" << m[3] << " "
-          << m[4] << ":" << m[5] << ":" << m[6];
-        e.time = t.str();
-        e.numSats = std::stoi(m[7]);
-    }
-    return e;
-}
-
-/* -----------------------------------------
- *  RINEX 2.x epoch (multi-line satellite list)
- - *-----------------------------------------*/
-Epoch parse_epoch_rnx2(const std::string &line,
-                       std::ifstream &in)
-{
-    Epoch e;
-
-    if (line.size() < 32)
-        return e;
-
-    int year   = std::stoi(line.substr(0, 3));
-    int month  = std::stoi(line.substr(3, 3));
-    int day    = std::stoi(line.substr(6, 3));
-    int hour   = std::stoi(line.substr(9, 3));
-    int minute = std::stoi(line.substr(12, 3));
-    double sec = std::stod(line.substr(15, 11));
-
-    int fullYear = (year < 80 ? 2000 + year : 1900 + year);
-
-    std::ostringstream t;
-    t << fullYear << "-" << month << "-" << day
-    << " " << hour << ":" << minute << ":" << sec;
-    e.time = t.str();
-
-    e.numSats = std::stoi(line.substr(29, 3));
-
-    // --- Parse initial satellite list ---
-    std::string sats_block = line.substr(32);
-
-    // Extract 3-char satellite blocks
-    for (size_t i = 0; i + 2 < sats_block.size(); i += 3) {
-        std::string sat = sats_block.substr(i, 3);
-        if (std::isalnum(sat[0]))
-            e.sats.push_back(sat);
-    }
-
-    // --- Continuation lines ---
-    while ((int)e.sats.size() < e.numSats) {
-        std::string cont;
-        if (!std::getline(in, cont))
-            break;
-        for (size_t i = 0; i + 2 < cont.size(); i += 3) {
-            std::string sat = cont.substr(i, 3);
-            if (std::isalnum(sat[0]))
-                e.sats.push_back(sat);
-            if ((int)e.sats.size() == e.numSats)
-                break;
-        }
-    }
-    return e;
-}
-
-/* -----------------------------------------
- *  OBS line parser
- - *-----------------------------------------*/
-Observation parse_obs(const std::string &line, const std::string &sat) {
-    Observation o;
-    o.sat = sat;
-
-    for (size_t i = 3; i < line.size(); i += 16) {
-        try {
-            o.values.push_back(std::stod(line.substr(i, 14)));
-        } catch (...) {
-            o.values.push_back(0.0);
-        }
-    }
-    return o;
-}
-
-/* ====================================================
- *  RINEX NAV PARSING
- = *=====================================================*/
-
-/*
- *  Each NAV record:
- *  RINEX 2: 8 lines of 4 values each
- *  RINEX 3: 8–10 lines of 4 values each
- */
-std::vector<double> parse_nav_line(const std::string &line) {
-    std::vector<double> out;
-
-    // fields: columns 4–22, 23–41, 42–60, 61–79
-    const int positions[4][2] = {
-        { 4, 19 }, {23, 38}, {42, 57}, {61, 76}
-    };
-
-    for (int i = 0; i < 4; i++) {
-        int start = positions[i][0];
-        int end   = positions[i][1];
-        if (end <= (int)line.size()) {
-            try {
-                out.push_back(std::stod(line.substr(start, end - start + 1)));
-            } catch (...) {
-                out.push_back(0.0);
+            if (records.empty()) throw ParseError(ln, "continuation line before first record");
+            read_nav_values(line, 4, 4, ln, records.back().values);
+        } else {
+            if (!is_blank(field(line, 0, 2))) {  // new record: PRN (I2) in cols 0-1
+                NavRecord rec;
+                int prn = to_int(field(line, 0, 2), ln);
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "%c%02d", sys2, prn);
+                rec.sat = buf;
+                rec.time = format_time(full_year(to_int(field(line, 2, 3), ln)),
+                                       to_int(field(line, 5, 3), ln), to_int(field(line, 8, 3), ln),
+                                       to_int(field(line, 11, 3), ln),
+                                       to_int(field(line, 14, 3), ln),
+                                       to_double(field(line, 17, 5), ln));
+                read_nav_values(line, 22, 3, ln, rec.values);
+                records.push_back(std::move(rec));
+                continue;
             }
+            if (records.empty()) throw ParseError(ln, "continuation line before first record");
+            read_nav_values(line, 3, 4, ln, records.back().values);
         }
+    }
+    return records;
+}
+
+/* ---------------------------------------------------------------- Python binding */
+
+[[nodiscard]] bool is_nav_type(char t) {
+    return t == 'N' || t == 'G' || t == 'H' || t == 'E' || t == 'J' || t == 'C' || t == 'L';
+}
+
+py::dict header_to_py(const Header &h) {
+    py::dict d;
+    d["version"] = h.version;
+    d["type"] = std::string(1, h.file_type);
+    d["system"] = std::string(1, h.system);
+    d["obs_types"] = h.obs_types;
+    return d;
+}
+
+py::dict read_rinex(const std::string &path) {
+    Header h;
+    std::vector<Epoch> epochs;
+    std::vector<NavRecord> nav;
+    bool is_obs = false;
+    {
+        py::gil_scoped_release release;  // parsing touches no Python objects
+        LineReader r(read_file(path));
+        h = parse_header(r);
+        if (h.file_type == 'O') {
+            is_obs = true;
+            epochs = h.version_num >= 3.0 ? read_obs_rnx3(r, h) : read_obs_rnx2(r, h);
+        } else if (is_nav_type(h.file_type)) {
+            nav = read_nav(r, h);
+        } else {
+            throw std::runtime_error(std::string("unsupported RINEX file type '") + h.file_type +
+                                     "'");
+        }
+    }
+
+    py::dict out;
+    out["header"] = header_to_py(h);
+    if (is_obs) {
+        py::list eps;
+        for (const auto &e : epochs) {
+            py::dict ed;
+            ed["time"] = e.time;
+            ed["flag"] = e.flag;
+            ed["num_sats"] = e.num_sats;
+            py::list obs;
+            for (const auto &o : e.observations) {
+                py::dict od;
+                od["sat"] = o.sat;
+                od["values"] = o.values;
+                obs.append(od);
+            }
+            ed["observations"] = obs;
+            eps.append(ed);
+        }
+        out["type"] = "obs";
+        out["epochs"] = eps;
+    } else {
+        py::list recs;
+        for (const auto &n : nav) {
+            py::dict rd;
+            rd["sat"] = n.sat;
+            rd["time"] = n.time;
+            rd["values"] = n.values;
+            recs.append(rd);
+        }
+        out["type"] = "nav";
+        out["records"] = recs;
     }
     return out;
 }
 
-NavRecord parse_nav_record(const std::string &firstLine,
-                           int numLines,
-                           std::ifstream &in)
-{
-    NavRecord rec;
+}  // namespace
 
-    // Satellite ID 1–3
-    rec.sat = firstLine.substr(0, 3);
-
-    rec.lines.push_back(parse_nav_line(firstLine));
-
-    for (int i = 1; i < numLines; i++) {
-        std::string l;
-        if (!std::getline(in, l))
-            break;
-        rec.lines.push_back(parse_nav_line(l));
-    }
-    return rec;
-}
-
-/* ====================================================
- *  MAIN LOADER: OBS or NAV
- = *=====================================================*/
-
-py::dict read_rinex(const std::string &path) {
-    std::ifstream in(path);
-    if (!in)
-        throw std::runtime_error("Cannot open file");
-
-    std::map<std::string, std::string> header;
-    int rinex_version = 0;
-    std::string file_type;
-
-    if (!parse_header(in, header, rinex_version, file_type))
-        throw std::runtime_error("Invalid RINEX header");
-
-    bool is_obs = (file_type == "O");
-    bool is_nav = (file_type == "N" || file_type == "G" || file_type == "L" ||
-    file_type == "E" || file_type == "J" || file_type == "C");
-
-    if (!is_obs && !is_nav)
-        throw std::runtime_error("Unsupported RINEX type");
-
-    /* ------------------------------------------------
-     *      OBSERVATION FILE
-     *   ------------------------------------------------*/
-    if (is_obs) {
-        bool r3 = rinex_version >= 3;
-        std::vector<py::dict> epochs;
-
-        Epoch curr;
-        bool active = false;
-        std::string line;
-
-        while (std::getline(in, line)) {
-            // RINEX 3 epoch
-            if (r3 && line.size() > 0 && line[0] == '>') {
-                if (active) {
-                    py::dict e;
-                    e["time"] = curr.time;
-                    e["num_sats"] = curr.numSats;
-
-                    std::vector<py::dict> obsList;
-                    for (auto &o : curr.observations) {
-                        py::dict d;
-                        d["sat"] = o.sat;
-                        d["values"] = o.values;
-                        obsList.push_back(d);
-                    }
-                    e["observations"] = obsList;
-                    epochs.push_back(e);
-                }
-
-                curr = parse_epoch_rnx3(line);
-                curr.observations.clear();
-                active = true;
-                continue;
-            }
-
-            // RINEX 2 epoch
-            if (!r3 && std::isdigit(line[0])) {
-                if (active) {
-                    py::dict e;
-                    e["time"] = curr.time;
-                    e["num_sats"] = curr.numSats;
-
-                    std::vector<py::dict> obsList;
-                    for (auto &o : curr.observations) {
-                        py::dict d;
-                        d["sat"] = o.sat;
-                        d["values"] = o.values;
-                        obsList.push_back(d);
-                    }
-                    e["observations"] = obsList;
-                    epochs.push_back(e);
-                }
-
-                curr = parse_epoch_rnx2(line, in);
-                curr.observations.clear();
-                active = true;
-                continue;
-            }
-
-            // RINEX 3 sat obs
-            if (r3 && active && line.size() >= 3 &&
-                std::isalpha(line[0]) && std::isdigit(line[1]))
-            {
-                curr.observations.push_back(parse_obs(line, line.substr(0,3)));
-            }
-
-            // RINEX 2 sat obs (in same order as epic sats)
-            if (!r3 && active) {
-                for (auto &s : curr.sats) {
-                    if (line.size() >= 3 && line.substr(0,3) == s) {
-                        curr.observations.push_back(parse_obs(line, s));
-                    }
-                }
-            }
-        }
-
-        // final epoch
-        if (active) {
-            py::dict e;
-            e["time"] = curr.time;
-            e["num_sats"] = curr.numSats;
-            std::vector<py::dict> obsList;
-            for (auto &o : curr.observations) {
-                py::dict d;
-                d["sat"] = o.sat;
-                d["values"] = o.values;
-                obsList.push_back(d);
-            }
-            e["observations"] = obsList;
-            epochs.push_back(e);
-        }
-
-        py::dict out;
-        out["type"] = "obs";
-        out["header"] = header;
-        out["epochs"] = epochs;
-        return out;
-    }
-
-    /* ------------------------------------------------
-     *      NAVIGATION FILE
-     *   ------------------------------------------------*/
-    if (is_nav) {
-        std::vector<py::dict> nav;
-
-        int nav_lines = (rinex_version >= 3 ? 8 : 8);
-
-        std::string line;
-        while (std::getline(in, line)) {
-            if (line.size() < 3)
-                continue;
-
-            if (!std::isalnum(line[0])) continue;
-
-            NavRecord rec = parse_nav_record(line, nav_lines, in);
-
-            py::dict d;
-            d["sat"] = rec.sat;
-            d["lines"] = rec.lines;
-
-            nav.push_back(d);
-        }
-
-        py::dict out;
-        out["type"] = "nav";
-        out["header"] = header;
-        out["records"] = nav;
-        return out;
-    }
-
-    throw std::runtime_error("Unhandled RINEX type");
-}
-
-/* ----------------------------------------------------
- *  Python Module
- - *----------------------------------------------------*/
 PYBIND11_MODULE(_core, m) {
-    m.doc() = "RINEX 2/3 OBS + NAV reader (C++/pybind11)";
-    m.def("read_rinex", &read_rinex, "Read a RINEX OBS/NAV file");
+    m.doc() = "RINEX 2/3 OBS + NAV reader (C++20/pybind11)";
+    m.def("read_rinex", &read_rinex, py::arg("path"),
+          "Read a RINEX OBS or NAV file into nested dicts (experimental).");
 }

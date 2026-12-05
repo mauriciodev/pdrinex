@@ -34,18 +34,36 @@ Defaults unless decided otherwise: package name `pdrinex`, bindings with pybind1
 - [x] `uv sync` → `.venv` + `uv.lock` (commit the lock file).
 - [x] Small RINEX extracts in `tests/data/`.
 - [x] Smoke tests for the public API and for `_core` (import + read).
-- [ ] C++ path checked against `_pure` on every fixture: blocked on the `_core` fixes.
+- [x] C++ path checked against `_pure` on the RINEX 3 OBS fixture (exact match). `_pure` can't
+      read RINEX 2 and keeps nav values as strings, so those are checked against hand-read values.
 - [x] Opt-in `network` tests on real RBMC data with a cached, checksum-pinned downloader
       (`tests/rbmc.py`, standard library only).
 
 ## 4b. Make `_core` correct (needed before it backs the public API)
-- [ ] Fix the issues listed in `architecture.md` ("Known issues in `_core`"), each with a test.
+- [x] Fix `_pure`: OBS and NAV fields were cut after stripping the line, corrupting values
+      ≥ 1e8, shifting fields after blanks, and moving minus signs (found while building the
+      C++ comparison).
+- [x] Fix the `_core` prototype bugs, each with a test: RINEX 2 OBS (wrapped lines, continued
+      satellite lists), NAV columns and `D` exponents, per-system NAV record lengths, blank
+      fields as `NaN`, observation types in the header, event epochs skipped.
+- [x] C++20 rewrite with memory-safety rules (`architecture.md`), strict warnings, and a
+      sanitizer check (`tools/sanitize_check.py`): clean on fixtures, full files and ~2,000
+      truncated inputs.
+- [x] RINEX 2 fixtures in `tests/data/` (cut from `test_data/rjni0681.21*`).
 - [ ] Add `_frames.py` and switch `read_obs` / `read_nav` to `_core`, keeping `_pure` as fallback.
-- [ ] RINEX 2 fixtures in `tests/data/` (cut from `test_data/rjni0681.21*`).
+
+## 4c. RINEX 4 (soon)
+- [ ] RINEX 4.0x OBS: same layout as 3.0x; accept version 4 headers and test with a fixture.
+- [ ] RINEX 4.0x NAV: `> EPH`, `> STO`, `> EOP`, `> ION` record headers; parse EPH records by
+      message type (LNAV, CNAV, CNV2, INAV, FNAV, D1/D2, ...), whose lengths differ.
+- [ ] Get RINEX 4 sample files (IGS/BKG publish RINEX 4 nav; check whether RBMC does) and add
+      them as fixtures or pinned `network` downloads.
 
 ## 5. Wheels (CI)
 - [ ] cibuildwheel on GitHub Actions: manylinux x86_64/aarch64, macOS arm64/x86_64, Windows;
-      Python 3.11–3.14; plus an sdist.
+      Python 3.11–3.14; plus an sdist. Pin `manylinux_2_28` (GCC 12+) for C++20; avoid
+      `manylinux2014` (GCC 10, partial C++20).
+- [ ] CI job running the sanitizer check (`docs/development.md`, "Memory safety checks").
 - [ ] `test-command = "pytest {project}/tests"` so every wheel is tested (offline tests only).
 - [ ] Separate scheduled job running `pytest -m network`, with `$PDRINEX_TEST_CACHE` persisted.
 - [ ] Decide pybind11 vs nanobind (nanobind: stable ABI on 3.12+ → one wheel per platform,
