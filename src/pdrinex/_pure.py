@@ -21,6 +21,7 @@ import re
 from datetime import datetime, timedelta
 from os import PathLike, fspath
 
+import numpy as np
 import pandas as pd
 
 from ._frames import _attach_header  # same attrs as the C++ engine
@@ -149,16 +150,25 @@ def version_number(header: dict) -> float:
 
 
 class _ObsColumns:
-    """Long-format columns, one entry per non-blank observation."""
+    """Long-format columns, one entry per non-blank observation.
+
+    Epochs are stored once each, and rows keep an index into them: converting one datetime
+    object per row to datetime64 is slow (0.64 s per 1.8M rows on pandas 2.2, 0.23 s on 3).
+    """
 
     def __init__(self):
         self.observable: list[float] = []
         self.observableid: list[str] = []
         self.satellite: list[str] = []
-        self.epoch: list[datetime] = []
+        self.epoch_index: list[int] = []
+        self.epochs: list[datetime] = []
+
+    def new_epoch(self, epoch: datetime) -> int:
+        self.epochs.append(epoch)
+        return len(self.epochs) - 1
 
     def add_values(self, text: str, offset: int, types: list[str], sat: str,
-                   epoch: datetime, line_no: int) -> None:
+                   epoch: int, line_no: int) -> None:
         """Values of one satellite: field i is the 14-char F14.3 at ``offset + 16 * i``
         (followed by the LLI and signal-strength flags, not returned). Blank fields are skipped.
         """
@@ -172,11 +182,13 @@ class _ObsColumns:
                 self.observable.append(value)
                 self.observableid.append(obs_id)
                 self.satellite.append(sat)
-                self.epoch.append(epoch)
+                self.epoch_index.append(epoch)
 
     def frame(self) -> pd.DataFrame:
+        # Same dtype as a column of datetimes: [us] on pandas 3, [ns] on pandas 2.
+        epochs = pd.Series(self.epochs).to_numpy()[np.asarray(self.epoch_index, dtype=np.intp)]
         return pd.DataFrame({"observable": self.observable, "observableid": self.observableid,
-                             "satellite": self.satellite, "epoch": self.epoch})
+                             "satellite": self.satellite, "epoch": epochs})
 
 
 def _types_for(header: dict, system: str, line_no: int) -> list[str]:
@@ -202,9 +214,10 @@ def _obs_rnx3(lines: list[str], start: int, header: dict, out: _ObsColumns) -> N
         if flag > 1:  # event: the count is of special records that follow, not satellites
             i += nsat
             continue
-        epoch = _make_time(_int(line[2:6], i, "year"), _int(line[7:9], i, "month"),
-                           _int(line[10:12], i, "day"), _int(line[13:15], i, "hour"),
-                           _int(line[16:18], i, "minute"), _float(line[18:29], i, "second"), i)
+        epoch = out.new_epoch(_make_time(
+            _int(line[2:6], i, "year"), _int(line[7:9], i, "month"),
+            _int(line[10:12], i, "day"), _int(line[13:15], i, "hour"),
+            _int(line[16:18], i, "minute"), _float(line[18:29], i, "second"), i))
         for _ in range(nsat):
             sat_line = lines[i] if i < n else ""
             i += 1
@@ -232,9 +245,10 @@ def _obs_rnx2(lines: list[str], start: int, header: dict, out: _ObsColumns) -> N
         if flag > 1:
             i += nsat
             continue
-        epoch = _make_time(_full_year(_int(line[0:3], i, "year")), _int(line[3:6], i, "month"),
-                           _int(line[6:9], i, "day"), _int(line[9:12], i, "hour"),
-                           _int(line[12:15], i, "minute"), _float(line[15:26], i, "second"), i)
+        epoch = out.new_epoch(_make_time(
+            _full_year(_int(line[0:3], i, "year")), _int(line[3:6], i, "month"),
+            _int(line[6:9], i, "day"), _int(line[9:12], i, "hour"),
+            _int(line[12:15], i, "minute"), _float(line[15:26], i, "second"), i))
         sats = []
         sat_line = line
         for s in range(nsat):

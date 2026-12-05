@@ -144,7 +144,8 @@ def test_unknown_engine_rejected():
 def test_auto_falls_back_to_python_without_extension(monkeypatch):
     monkeypatch.setattr(pdrinex, "_core", None)
     df = pdrinex.read_obs(OBS)
-    assert df["epoch"].dtype == "datetime64[us]"  # the Python reader's dtype
+    # The Python reader's dtype: what pandas infers from datetimes ([us] on pandas 3, [ns] on 2).
+    assert df["epoch"].dtype == pd.Series([datetime(2021, 3, 9)]).dtype
     with pytest.raises(ImportError, match="without its C\\+\\+ extension"):
         pdrinex.read_obs(OBS, engine="cpp")
 

@@ -24,7 +24,7 @@ sp3 = pdrinex.read_sp3("tests/data/orbits.sp3")
 `satellite`, `epoch`. Epochs are in the file's time system (usually GPS time).
 
 RINEX files are read by the C++ core; on a 24 h, 15 s, multi-GNSS RINEX 3 file (33 MB) it takes
-0.14 s versus 0.81 s for the pure-Python reader. Use `engine="python"` to force the pure-Python
+0.14 s versus 0.67 s for the pure-Python reader. Use `engine="python"` to force the pure-Python
 reader (RINEX 2 and 3; nav values as strings).
 
 The original class API still works:

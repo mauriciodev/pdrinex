@@ -110,7 +110,13 @@ Current numbers on the RJNI file (Dec 2026, Linux x86_64, Python 3.13, Release b
 | engine | time | peak RSS | rows |
 |--------|------|----------|------|
 | cpp    | 0.14 s | 152 MB | 1,788,002 |
-| python | 0.81 s | 284 MB | 1,788,002 |
+| python | 0.67 s | 333 MB | 1,788,002 |
+
+The Python reader was 0.81 s / 284 MB before it was split into per-version pieces: it now
+reads the file into a list of lines (+49 MB peak) and keeps one datetime per epoch instead of
+per row (faster, especially on pandas 2). Measure on pandas 2 as well
+(`uv run --with "pandas==2.2.3" ...`): Colab and many installs still ship it, and its object
+strings and datetime conversion behave differently from pandas 3's.
 
 (Before the pure-Python column fix the Python reader took ~1.0 s and produced 1,882,076 rows,
 ~94k of them spurious.)

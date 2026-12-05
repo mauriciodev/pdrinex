@@ -6,10 +6,21 @@ import numpy as np
 import pandas as pd
 
 
+def _strings_are_object() -> bool:
+    """True when pandas stores strings as object (pandas 2 without future.infer_string)."""
+    return pd.Series(["a"]).dtype == object
+
+
 def _codes_to_strings(codes: np.ndarray, table: list[str]):
-    # Take from a small object table (C-level), then wrap in pandas' default string dtype
-    # ("str"), the same dtype a DataFrame built from Python strings gets.
-    return pd.array(np.asarray(table, dtype=object)[codes], dtype="str")
+    """Strings from codes, in the dtype a DataFrame built from Python strings gets.
+
+    Take from a small object table (C-level). pandas 3 (and pandas 2 with future.infer_string)
+    then wraps it in its "str" dtype. On plain pandas 2 the object array is already that dtype:
+    passing it through pd.array(..., dtype="str") there re-checks every element, 8x slower
+    (0.31 s vs 0.04 s for the two string columns of a 1.8M-row day).
+    """
+    strings = np.asarray(table, dtype=object)[codes]
+    return strings if _strings_are_object() else pd.array(strings, dtype="str")
 
 
 def _attach_header(df: pd.DataFrame, header: dict) -> pd.DataFrame:

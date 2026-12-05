@@ -105,6 +105,19 @@ def test_rinex2_obs_skips_event_records(tmp_path):
     assert df["epoch"].nunique() == 2
 
 
+def test_obs_without_epochs_gives_empty_frame(tmp_path):
+    df = pdrinex.read_obs(rinex2_obs_file(tmp_path, []), engine="python")
+    assert list(df.columns) == ["observable", "observableid", "satellite", "epoch"]
+    assert len(df) == 0
+
+
+def test_epochs_are_shared_per_epoch_but_one_per_row():
+    df = pdrinex.read_obs(OBS2, engine="python")
+    per_epoch = df.groupby("epoch").size()
+    assert per_epoch.sum() == len(df) and len(per_epoch) == 3
+    assert df["epoch"].dtype == pd.Series([datetime(2021, 3, 9)]).dtype
+
+
 def test_rinex2_obs_errors_name_the_line(tmp_path):
     path = rinex2_obs_file(tmp_path, [" 21  3  9  0  0  0.0000000  0  2G01"])
     n_header = len(_pure.read_header(lines_of(path))[0]["lines"]) + 1  # + END OF HEADER
