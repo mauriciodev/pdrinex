@@ -185,6 +185,22 @@ def test_rinex3_obs_bad_value_names_its_line(tmp_path):
         pdrinex.read_obs(path, engine="python")
 
 
+@pytest.mark.parametrize("make_file, body", [
+    (rinex3_obs_file, [EPOCH3[:-1] + "1", "G01" + obs_line(1) + "  1.x",
+                       "> garbage epoch line"]),
+    # RINEX 2 header has 17 types: 4 lines per satellite; the error names the record's last.
+    (rinex2_obs_file, [" 21  3  9  0  0  0.0000000  0  1G01", "  27322943.0x8", "", "", "",
+                       " 21  3  9  0  0 15.0000000  x  1G01"]),
+])
+def test_obs_first_error_in_the_file_wins(tmp_path, make_file, body):
+    # Values are parsed after the walk; a bad value before a broken line is still reported.
+    path = make_file(tmp_path, body)
+    n_header = len(_pure.read_header(lines_of(path))[0]["lines"]) + 1  # + END OF HEADER
+    value_line = n_header + len(body) - 1  # the record just before the broken epoch line
+    with pytest.raises(RinexError, match=f"line {value_line}: bad"):
+        pdrinex.read_obs(path, engine="python")
+
+
 # ------------------------------------------------------------------ RINEX 2 NAV
 
 

@@ -180,9 +180,13 @@ class _ObsColumns:
         self.epochs.append(epoch)
         return len(self.epochs) - 1
 
-    def add_values(self, text: str, offset: int, types: list[str], sat: str,
+    def add_values(self, text: str | list[str], offset: int, types: list[str], sat: str,
                    epoch: int, line_no: int) -> None:
-        """Queue the values of one satellite at one epoch; ``frame`` parses them."""
+        """Queue the values of one satellite at one epoch; ``frame`` parses them.
+
+        ``text`` is one line (RINEX 3/4), or the satellite's lines (RINEX 2), which ``frame``
+        joins padded to 80 columns: queuing joined copies would hold ~65 MB on a RINEX 2 day.
+        """
         code = self._type_code_of.get(id(types))
         if code is None:
             code = self._type_code_of[id(types)] = len(self._type_lists)
@@ -202,8 +206,10 @@ class _ObsColumns:
         """All fields as an (records, ncol, 14) uint8 array, short lines padded with blanks."""
         ncol = max((len(t) for t in self._type_lists), default=0)
         width = 16 * ncol
+        texts = (text if isinstance(text, str) else "".join(ln.ljust(80) for ln in text)
+                 for text in self._texts)
         buf = "".join(text[off:off + width].ljust(width)
-                      for text, off in zip(self._texts, self._offsets)).encode("latin-1")
+                      for text, off in zip(texts, self._offsets)).encode("latin-1")
         return np.frombuffer(buf, dtype=np.uint8).reshape(len(self._texts), ncol, 16)[:, :, :14], ncol
 
     def _values_one_by_one(self, cells: np.ndarray, rows: np.ndarray,
@@ -318,11 +324,9 @@ def _obs_rnx2(lines: list[str], start: int, header: dict, out: _ObsColumns) -> N
                 raise RinexError(i if s >= 12 else epoch_no, "missing satellite in epoch list")
             sats.append(_normalize_sat(sat))
         for sat in sats:
-            # Join the satellite's lines, each padded to 80 columns: field i is then at 16 * i.
-            block = lines[i:i + lines_per_sat]
+            # The satellite's lines, joined padded to 80 columns: field i is then at 16 * i.
+            out.add_values(lines[i:i + lines_per_sat], 0, types, sat, epoch, i + lines_per_sat)
             i += lines_per_sat
-            text = "".join(ln.ljust(80) for ln in block) if lines_per_sat > 1 else block[0] if block else ""
-            out.add_values(text, 0, types, sat, epoch, i)
 
 
 def read_obs(path: StrPath) -> pd.DataFrame:
@@ -336,7 +340,16 @@ def read_obs(path: StrPath) -> pd.DataFrame:
         raise RinexError(1, f"not a RINEX observation file (type {header['type']!r})")
     out = _ObsColumns()
     reader = _obs_rnx3 if version_number(header) >= 3 else _obs_rnx2
-    reader(lines, start, header, out)
+    try:
+        reader(lines, start, header, out)
+    except RinexError:
+        # Values are parsed at the end. The records queued so far all come before the line
+        # that failed, so a bad value among them is the first error in the file: raise that.
+        try:
+            out.frame()
+        except RinexError as value_error:
+            raise value_error from None
+        raise
     return _attach_header(out.frame(), header)
 
 
