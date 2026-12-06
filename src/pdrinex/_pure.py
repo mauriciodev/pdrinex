@@ -6,7 +6,8 @@ separate functions, so a new version only adds what differs:
 
 - ``read_header``: all versions; returns the same dict as the C++ core's header.
 - Observation records: one layout for RINEX 2 (``_obs_rnx2``) and one for RINEX 3 and 4,
-  which share it (``_obs_rnx3``). Both cut values with ``_add_values``.
+  which share it (``_obs_rnx3``). Both queue records in ``_ObsColumns``, which cuts and
+  converts all values at once with NumPy (per-field ``float()`` only if NumPy rejects one).
 - Navigation records: RINEX 2 (``_nav_rnx2``) and RINEX 3/4 (``_nav_rnx3``), sharing
   ``_nav_fields``; RINEX 4 record headers (``> EPH ...``) are handled in ``_nav_rnx3``.
 - Times: ``_make_time``; satellite IDs: ``_normalize_sat``.
@@ -24,7 +25,7 @@ from os import PathLike, fspath
 import numpy as np
 import pandas as pd
 
-from ._frames import _attach_header  # same attrs as the C++ engine
+from ._frames import _attach_header, _codes_to_strings  # same attrs/dtypes as the C++ engine
 
 StrPath = str | PathLike[str]
 
@@ -152,16 +153,28 @@ def version_number(header: dict) -> float:
 class _ObsColumns:
     """Long-format columns, one entry per non-blank observation.
 
+    The readers queue one record per satellite and epoch (``add_values``); ``frame`` then cuts
+    and converts all values at once with NumPy, as one-call-per-value Python was 3/4 of the
+    read time. Value ``i`` of a record is the 14-char F14.3 at ``offset + 16 * i`` (followed
+    by the LLI and signal-strength flags, not returned); blank fields are skipped.
+
     Epochs are stored once each, and rows keep an index into them: converting one datetime
     object per row to datetime64 is slow (0.64 s per 1.8M rows on pandas 2.2, 0.23 s on 3).
+    Satellites and type lists are stored once each too, records keep codes into them.
     """
 
     def __init__(self):
-        self.observable: list[float] = []
-        self.observableid: list[str] = []
-        self.satellite: list[str] = []
-        self.epoch_index: list[int] = []
         self.epochs: list[datetime] = []
+        self._texts: list[str] = []
+        self._offsets: list[int] = []
+        self._type_codes: list[int] = []
+        self._sat_codes: list[int] = []
+        self._epoch_index: list[int] = []
+        self._line_nos: list[int] = []
+        self._type_lists: list[list[str]] = []
+        self._type_code_of: dict[int, int] = {}  # id(type list) -> code; lists kept alive above
+        self._sats: list[str] = []
+        self._sat_code_of: dict[str, int] = {}
 
     def new_epoch(self, epoch: datetime) -> int:
         self.epochs.append(epoch)
@@ -169,26 +182,71 @@ class _ObsColumns:
 
     def add_values(self, text: str, offset: int, types: list[str], sat: str,
                    epoch: int, line_no: int) -> None:
-        """Values of one satellite: field i is the 14-char F14.3 at ``offset + 16 * i``
-        (followed by the LLI and signal-strength flags, not returned). Blank fields are skipped.
-        """
-        for i, obs_id in enumerate(types):
-            field = text[offset + 16 * i:offset + 16 * i + 14]
-            if field and not field.isspace():
-                try:
-                    value = float(field)
-                except ValueError:
-                    raise RinexError(line_no, f"bad {obs_id} value: {field.strip()!r}") from None
-                self.observable.append(value)
-                self.observableid.append(obs_id)
-                self.satellite.append(sat)
-                self.epoch_index.append(epoch)
+        """Queue the values of one satellite at one epoch; ``frame`` parses them."""
+        code = self._type_code_of.get(id(types))
+        if code is None:
+            code = self._type_code_of[id(types)] = len(self._type_lists)
+            self._type_lists.append(types)
+        sat_code = self._sat_code_of.get(sat)
+        if sat_code is None:
+            sat_code = self._sat_code_of[sat] = len(self._sats)
+            self._sats.append(sat)
+        self._texts.append(text)
+        self._offsets.append(offset)
+        self._type_codes.append(code)
+        self._sat_codes.append(sat_code)
+        self._epoch_index.append(epoch)
+        self._line_nos.append(line_no)
+
+    def _cells(self) -> tuple[np.ndarray, int]:
+        """All fields as an (records, ncol, 14) uint8 array, short lines padded with blanks."""
+        ncol = max((len(t) for t in self._type_lists), default=0)
+        width = 16 * ncol
+        buf = "".join(text[off:off + width].ljust(width)
+                      for text, off in zip(self._texts, self._offsets)).encode("latin-1")
+        return np.frombuffer(buf, dtype=np.uint8).reshape(len(self._texts), ncol, 16)[:, :, :14], ncol
+
+    def _values_one_by_one(self, cells: np.ndarray, rows: np.ndarray,
+                           cols: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Slow path when NumPy rejects a field: ``float()`` per field, as RINEX text, so a
+        field with other whitespace (tabs) is blank and a bad value names its line."""
+        values, keep = [], []
+        for k, (r, c) in enumerate(zip(rows.tolist(), cols.tolist())):
+            field = cells[r, c].tobytes().decode("latin-1")
+            if field.isspace():
+                continue
+            try:
+                values.append(float(field))
+            except ValueError:
+                obs_id = self._type_lists[self._type_codes[r]][c]
+                raise RinexError(self._line_nos[r],
+                                 f"bad {obs_id} value: {field.strip()!r}") from None
+            keep.append(k)
+        keep = np.asarray(keep, dtype=np.intp)
+        return np.asarray(values, dtype=np.float64), rows[keep], cols[keep]
 
     def frame(self) -> pd.DataFrame:
+        cells, ncol = self._cells()
+        type_codes = np.asarray(self._type_codes, dtype=np.intp)
+        ntypes = np.asarray([len(t) for t in self._type_lists], dtype=np.intp)
+        # Only the system's own types, and not blank; row-major order = file order.
+        present = (np.arange(ncol) < ntypes[type_codes][:, None]) & (cells != ord(" ")).any(axis=2)
+        rows, cols = np.nonzero(present)
+        try:
+            values = np.ascontiguousarray(cells[rows, cols]).view("S14").ravel().astype(np.float64)
+        except ValueError:
+            values, rows, cols = self._values_one_by_one(cells, rows, cols)
+        types = [obs_id for t in self._type_lists for obs_id in t + [""] * (ncol - len(t))]
+        epoch_index = np.asarray(self._epoch_index, dtype=np.intp)[rows]
         # Same dtype as a column of datetimes: [us] on pandas 3, [ns] on pandas 2.
-        epochs = pd.Series(self.epochs).to_numpy()[np.asarray(self.epoch_index, dtype=np.intp)]
-        return pd.DataFrame({"observable": self.observable, "observableid": self.observableid,
-                             "satellite": self.satellite, "epoch": epochs})
+        epochs = pd.Series(self.epochs).to_numpy()[epoch_index]
+        return pd.DataFrame(
+            {"observable": values,
+             "observableid": _codes_to_strings(type_codes[rows] * ncol + cols, types),
+             "satellite": _codes_to_strings(np.asarray(self._sat_codes, dtype=np.intp)[rows],
+                                            self._sats),
+             "epoch": epochs},
+            copy=False)
 
 
 def _types_for(header: dict, system: str, line_no: int) -> list[str]:

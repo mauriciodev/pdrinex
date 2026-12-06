@@ -155,5 +155,6 @@ strings and datetime conversion behave differently from pandas 3's.
 engine) on a RINEX 3 OBS file (`.rnx`, or `.crx.gz` read end to end) and prints a checksum of
 the values; `--save` dumps them for an exact comparison. georinex goes in its own environment;
 setup, commands and the latest results are in the script's docstring. On the RJNI day,
-georinex's `obs3-fast-read` branch takes 0.55 s / 533 MB and pdrinex 0.11 s / 185 MB (C++) or
-0.62 s / 356 MB (Python), with identical values.
+georinex's `obs3-fast-read` branch takes 0.52 s / 532 MB and pdrinex 0.13 s / 184 MB (C++) or
+0.46 s / 324 MB (Python), with identical values (checked cell by cell: epoch, satellite,
+observable, value).

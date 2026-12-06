@@ -131,6 +131,60 @@ def test_rinex2_obs_errors_name_the_line(tmp_path):
         pdrinex.read_obs(path, engine="python")
 
 
+# ------------------------------------------------------------------ RINEX 3 OBS (bulk parse)
+
+
+def rinex3_obs_file(tmp_path, body):
+    header = [line for line in lines_of(OBS3)
+              if line[60:].startswith(("RINEX VERSION", "SYS / # / OBS", "END OF HEADER"))]
+    return write(tmp_path, "t.rnx", header + body)
+
+
+EPOCH3 = "> 2021 03 09 00 00  0.0000000  0  2"
+
+
+def test_rinex3_obs_bulk_parse_keeps_file_order_and_each_systems_types(tmp_path):
+    # S has 3 types: anything after its 3rd slot is not an observation and is ignored.
+    path = rinex3_obs_file(tmp_path, [
+        EPOCH3,
+        "G01" + obs_line(1.5, None, 3.25, *range(4, 13)),
+        "S22" + obs_line(7, 8, 9, 99, 99),
+        EPOCH3.replace(" 0.0000000", "15.0000000"),
+        "S22" + obs_line(None, None, 10),
+        "G01",  # no values at all
+    ])
+    df = pdrinex.read_obs(path, engine="python")
+    assert list(df["satellite"]) == ["G01"] * 11 + ["S22"] * 4
+    assert list(df["observableid"][:3]) == ["C1C", "C2X", "C5X"]  # C2W blank
+    assert list(df["observable"][:3]) == [1.5, 3.25, 4.0]
+    assert list(df["observableid"][11:]) == ["C1C", "L1C", "S1C", "S1C"]
+    assert list(df["observable"][11:]) == [7.0, 8.0, 9.0, 10.0]
+    assert df["epoch"].nunique() == 2 and df["observable"].dtype == "float64"
+
+
+def test_rinex3_obs_whitespace_only_field_is_blank(tmp_path):
+    # A tab is not a space, so the vectorized pass rejects it and the per-field path runs.
+    path = rinex3_obs_file(tmp_path, [
+        EPOCH3,
+        "G01" + obs_line(1, 2, 3),
+        "S22" + "\t".rjust(14) + "  " + obs_line(5),
+    ])
+    df = pdrinex.read_obs(path, engine="python")
+    assert list(df["observable"]) == [1.0, 2.0, 3.0, 5.0]
+    assert list(df["observableid"]) == ["C1C", "C2W", "C2X", "L1C"]
+
+
+def test_rinex3_obs_bad_value_names_its_line(tmp_path):
+    path = rinex3_obs_file(tmp_path, [
+        EPOCH3,
+        "G01" + obs_line(1, 2),
+        "S22" + obs_line(5) + "  12.5x0",
+    ])
+    n_header = len(_pure.read_header(lines_of(path))[0]["lines"]) + 1  # + END OF HEADER
+    with pytest.raises(RinexError, match=f"line {n_header + 3}: bad L1C value: '12.5x0'"):
+        pdrinex.read_obs(path, engine="python")
+
+
 # ------------------------------------------------------------------ RINEX 2 NAV
 
 

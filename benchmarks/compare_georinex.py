@@ -16,12 +16,12 @@ georinex is not a pdrinex dependency: install it in its own environment, e.g. a 
 package); for pdrinex the script gunzips, decodes with pdrinex.hatanaka (same engine), writes
 the .rnx to a temp dir and reads it, all inside the timing.
 
-Results (2026-12-05, i5-12450HX, RJNI 2021-03-09, 1,788,002 values, identical in all readers):
+Results (2026-12-06, i5-12450HX, RJNI 2021-03-09, 1,788,002 values, identical in all readers):
 
     reader                      .rnx              .crx.gz
-    georinex obs3-fast-read     0.55 s  533 MB    0.91 s  526 MB
-    pdrinex-cpp                 0.11 s  185 MB    0.23 s  203 MB
-    pdrinex-python              0.62 s  356 MB    2.05 s  1067 MB
+    georinex obs3-fast-read     0.52 s  532 MB    0.87 s  568 MB   (branch at f4ffefd)
+    pdrinex-cpp                 0.13 s  184 MB    0.26 s  225 MB
+    pdrinex-python              0.46 s  324 MB    2.07 s  1069 MB
 
 georinex returns a wide xarray.Dataset (time x sv per observation type), pdrinex a long
 DataFrame (one row per observation); the times include building each.

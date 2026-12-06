@@ -36,7 +36,7 @@ fixed column. Pieces are shared across versions, so a new version only adds what
 |-------|---------|
 | `read_header` (same dict as the C++ header) | all versions, OBS and NAV |
 | `_make_time`, `_full_year`, `_normalize_sat`, `_int`/`_float` (errors with line numbers) | all |
-| `_ObsColumns.add_values` (16-col fields, blanks skipped) | OBS 2 and 3/4 |
+| `_ObsColumns` (queues records; `frame` cuts all 16-col fields at once with NumPy, blanks skipped; per-field `float()` fallback gives the erroring line) | OBS 2 and 3/4 |
 | `_obs_rnx3` | OBS 3 and 4 (same record layout) |
 | `_obs_rnx2` (sat list on epoch lines, 5 values per 80-col line) | OBS 2 |
 | `_nav_fields` (19-col fields) | NAV 2 and 3/4 |
