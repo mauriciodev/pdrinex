@@ -21,9 +21,10 @@ pdrinex._core = pdrinex_compiled._core  (pdrinex-compiled, from pdrinex[compiled
   back. The core is a separate distribution (`compiled/`), so `pip install pdrinex` is pure
   Python and never needs a compiler.
 - Both engines read RINEX 2 and 3 OBS and NAV and give identical OBS DataFrames and `attrs`
-  (fixtures and the full RJNI days, RINEX 2: 1,309,997 rows, RINEX 3: 1,788,002 rows), except
-  epoch resolution: `datetime64[ns]` (C++) vs `datetime64[us]` (Python, rounded to the
-  microsecond). Tested in `tests/test_api.py` and `tests/test_pure.py`.
+  (fixtures and the full RJNI days, RINEX 2: 1,309,997 rows, RINEX 3: 1,788,002 rows),
+  epochs included: both give `datetime64[ns]` computed the same way (whole minutes plus the
+  seconds rounded to the nanosecond, years 1980-2200). Tested in `tests/test_api.py` and
+  `tests/test_pure.py`. SP3 (Python only) epochs are `datetime64[ns]` too.
 - NAV: C++ gives floats (NaN for blank fields); `_pure` keeps strings ('' for blank fields).
 - Python only: RINEX 4 NAV record headers (`> EPH` records read, `> STO/EOP/ION` skipped).
 

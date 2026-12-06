@@ -15,7 +15,6 @@ pytestmark = [pytest.mark.network, pytest.mark.core]  # engine comparisons need 
 def assert_engines_match(path):
     cpp = pdrinex.read_obs(path, engine="cpp")
     py = pdrinex.read_obs(path, engine="python")
-    py["epoch"] = py["epoch"].astype("datetime64[ns]")
     pd.testing.assert_frame_equal(cpp, py, check_exact=True)
     assert cpp.attrs == py.attrs
     return cpp
@@ -37,7 +36,7 @@ def test_engines_match_on_rinex2_nav(rjni_2021_068, name):
     cpp = pdrinex.read_nav(rjni_2021_068 / name, engine="cpp")
     py = pdrinex.read_nav(rjni_2021_068 / name, engine="python")
     assert list(py["satellite"]) == list(cpp["satellite"])
-    assert (py["epoch"].astype("datetime64[ns]") == cpp["epoch"]).all()
+    pd.testing.assert_series_equal(py["epoch"], cpp["epoch"])
     for text, floats in zip(py["ephemeris"], cpp["ephemeris"]):
         as_float = [float(v.replace("D", "E")) if v else math.nan for v in text]
         assert as_float == pytest.approx(floats, nan_ok=True)

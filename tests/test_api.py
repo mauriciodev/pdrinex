@@ -70,7 +70,6 @@ def test_read_obs_fixed_columns_large_values_and_blanks(engine):
 def test_read_obs_engines_agree_exactly():
     cpp = pdrinex.read_obs(OBS, engine="cpp")
     py = pdrinex.read_obs(OBS, engine="python")
-    py["epoch"] = py["epoch"].astype("datetime64[ns]")
     pd.testing.assert_frame_equal(cpp, py, check_exact=True)
     assert cpp.attrs["header"] == py.attrs["header"]
     assert cpp.attrs["approx_position"] == py.attrs["approx_position"]
@@ -147,8 +146,7 @@ def test_unknown_engine_rejected():
 def test_auto_falls_back_to_python_without_extension(monkeypatch):
     monkeypatch.setattr(pdrinex, "_core", None)
     df = pdrinex.read_obs(OBS)
-    # The Python reader's dtype: what pandas infers from datetimes ([us] on pandas 3, [ns] on 2).
-    assert df["epoch"].dtype == pd.Series([datetime(2021, 3, 9)]).dtype
+    assert df["epoch"].dtype == "datetime64[ns]"  # same as the C++ engine
     with pytest.raises(ImportError, match=r'pip install "pdrinex\[compiled\]"'):
         pdrinex.read_obs(OBS, engine="cpp")
 

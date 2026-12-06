@@ -18,6 +18,7 @@ both engines give the same DataFrames.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta
 from os import PathLike, fspath
@@ -77,13 +78,29 @@ def _full_year(yy: int) -> int:
     return 2000 + yy if yy < 80 else 1900 + yy
 
 
+_UNIX_EPOCH = datetime(1970, 1, 1)
+_MINUTE = timedelta(minutes=1)
+
+
 def _make_time(year: int, month: int, day: int, hour: int, minute: int, sec: float,
-               line_no: int) -> datetime:
-    """Epoch in the file's time system (no UTC shift), to the microsecond."""
+               line_no: int) -> int:
+    """Epoch as nanoseconds since 1970-01-01 in the file's time system (no UTC shift).
+
+    Same arithmetic and range as the C++ core (whole minutes, plus the seconds rounded half
+    away from zero to the nanosecond), so both engines give identical ``datetime64[ns]``
+    epochs: RINEX 3 seconds have 7 decimals, finer than a ``datetime``'s microsecond.
+    """
+    if not (1980 <= year <= 2200 and 0.0 <= sec < 61.0):
+        raise RinexError(line_no, "epoch out of range")
     try:
-        return datetime(year, month, day, hour, minute) + timedelta(microseconds=round(sec * 1e6))
-    except (ValueError, OverflowError):
+        minutes = (datetime(year, month, day, hour, minute) - _UNIX_EPOCH) // _MINUTE
+    except ValueError:
         raise RinexError(line_no, "epoch out of range") from None
+    return minutes * 60_000_000_000 + math.floor(sec * 1e9 + 0.5)
+
+
+def _ns_to_datetime64(ns: list[int]) -> np.ndarray:
+    return np.asarray(ns, dtype=np.int64).view("datetime64[ns]")
 
 
 def _normalize_sat(sat: str) -> str:
@@ -158,13 +175,12 @@ class _ObsColumns:
     read time. Value ``i`` of a record is the 14-char F14.3 at ``offset + 16 * i`` (followed
     by the LLI and signal-strength flags, not returned); blank fields are skipped.
 
-    Epochs are stored once each, and rows keep an index into them: converting one datetime
-    object per row to datetime64 is slow (0.64 s per 1.8M rows on pandas 2.2, 0.23 s on 3).
-    Satellites and type lists are stored once each too, records keep codes into them.
+    Epochs (``_make_time`` nanoseconds), satellites and type lists are stored once each, and
+    records keep codes into them.
     """
 
     def __init__(self):
-        self.epochs: list[datetime] = []
+        self.epochs: list[int] = []
         self._texts: list[str] = []
         self._offsets: list[int] = []
         self._type_codes: list[int] = []
@@ -176,7 +192,7 @@ class _ObsColumns:
         self._sats: list[str] = []
         self._sat_code_of: dict[str, int] = {}
 
-    def new_epoch(self, epoch: datetime) -> int:
+    def new_epoch(self, epoch: int) -> int:
         self.epochs.append(epoch)
         return len(self.epochs) - 1
 
@@ -244,8 +260,7 @@ class _ObsColumns:
             values, rows, cols = self._values_one_by_one(cells, rows, cols)
         types = [obs_id for t in self._type_lists for obs_id in t + [""] * (ncol - len(t))]
         epoch_index = np.asarray(self._epoch_index, dtype=np.intp)[rows]
-        # Same dtype as a column of datetimes: [us] on pandas 3, [ns] on pandas 2.
-        epochs = pd.Series(self.epochs).to_numpy()[epoch_index]
+        epochs = _ns_to_datetime64(self.epochs)[epoch_index]
         return pd.DataFrame(
             {"observable": values,
              "observableid": _codes_to_strings(type_codes[rows] * ncol + cols, types),
@@ -431,7 +446,9 @@ def read_nav(path: StrPath) -> pd.DataFrame:
     lines = _read_lines(path)
     header, start = read_header(lines)
     reader = _nav_rnx3 if version_number(header) >= 3 else _nav_rnx2
-    df = pd.DataFrame(reader(lines, start, header))
+    data = reader(lines, start, header)
+    data["epoch"] = _ns_to_datetime64(data["epoch"])
+    df = pd.DataFrame(data)
     return _attach_header(df, header)
 
 
@@ -462,7 +479,9 @@ def read_sp3(path: StrPath) -> tuple[pd.DataFrame, list[str]]:
                 data["Y"].append(float(values[1]) * 1000)
                 data["Z"].append(float(values[2]) * 1000)
                 data["dt_s"].append(float(values[3]) * 0.000001)
-    return pd.DataFrame(data), header
+    df = pd.DataFrame(data)
+    df["epoch"] = df["epoch"].astype("datetime64[ns]")  # same dtype as the OBS and NAV epochs
+    return df, header
 
 
 # ------------------------------------------------------------------ legacy class API

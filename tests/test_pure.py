@@ -39,7 +39,6 @@ def write(tmp_path, name, lines):
 def test_rinex2_obs_matches_cpp_exactly():
     cpp = pdrinex.read_obs(OBS2, engine="cpp")
     py = pdrinex.read_obs(OBS2, engine="python")
-    py["epoch"] = py["epoch"].astype("datetime64[ns]")
     pd.testing.assert_frame_equal(cpp, py, check_exact=True)
     assert cpp.attrs == py.attrs
 
@@ -85,7 +84,6 @@ def test_rinex2_obs_old_style_ids_and_two_digit_years(tmp_path):
     assert df["epoch"].iloc[0] == datetime(1999, 12, 31, 23, 59, 59, 500000)
     assert len(df) == 2 * 17
     cpp = pdrinex.read_obs(path, engine="cpp")
-    df["epoch"] = df["epoch"].astype("datetime64[ns]")
     pd.testing.assert_frame_equal(cpp, df, check_exact=True)
 
 
@@ -117,7 +115,7 @@ def test_epochs_are_shared_per_epoch_but_one_per_row():
     df = pdrinex.read_obs(OBS2, engine="python")
     per_epoch = df.groupby("epoch").size()
     assert per_epoch.sum() == len(df) and len(per_epoch) == 3
-    assert df["epoch"].dtype == pd.Series([datetime(2021, 3, 9)]).dtype
+    assert df["epoch"].dtype == "datetime64[ns]"  # as the C++ engine, on pandas 2 and 3
 
 
 def test_rinex2_obs_errors_name_the_line(tmp_path):
@@ -185,6 +183,43 @@ def test_rinex3_obs_bad_value_names_its_line(tmp_path):
         pdrinex.read_obs(path, engine="python")
 
 
+def test_rinex3_obs_epochs_keep_100_ns_seconds(tmp_path):
+    # RINEX 3 seconds have 7 decimals: finer than a datetime's microsecond.
+    path = rinex3_obs_file(tmp_path, ["> 2021 03 09 00 00 15.0000001  0  1",
+                                      "G01" + obs_line(1)])
+    df = pdrinex.read_obs(path, engine="python")
+    assert df["epoch"].dtype == "datetime64[ns]"
+    assert df["epoch"].iloc[0] == pd.Timestamp("2021-03-09 00:00:15.0000001")
+
+
+@pytest.mark.core
+def test_rinex3_obs_sub_microsecond_epochs_match_cpp(tmp_path):
+    path = rinex3_obs_file(tmp_path, [
+        "> 2021 03 09 00 00 15.0000001  0  1", "G01" + obs_line(1),
+        "> 2021 03 09 23 59 59.9999999  0  1", "G01" + obs_line(2),
+        "> 2200 12 31 23 59 60.5000000  0  1", "G01" + obs_line(3),  # leap second, last year
+    ])
+    pd.testing.assert_frame_equal(pdrinex.read_obs(path, engine="python"),
+                                  pdrinex.read_obs(path, engine="cpp"), check_exact=True)
+
+
+@pytest.mark.parametrize("epoch_line", ["> 2201 01 01 00 00  0.0000000  0  1",
+                                        "> 1979 12 31 00 00  0.0000000  0  1",
+                                        "> 2021 03 09 00 00 61.0000000  0  1",
+                                        "> 2021 02 30 00 00  0.0000000  0  1"])
+def test_obs_epoch_out_of_range(tmp_path, epoch_line):
+    # Years 1980-2200 and seconds below 61, as the C++ engine; datetime64[ns] ends in 2262.
+    path = rinex3_obs_file(tmp_path, [epoch_line, "G01" + obs_line(1)])
+    with pytest.raises(RinexError, match="epoch out of range"):
+        pdrinex.read_obs(path, engine="python")
+
+
+def test_nav_and_sp3_epochs_are_ns():
+    assert pdrinex.read_nav(NAV3, engine="python")["epoch"].dtype == "datetime64[ns]"
+    assert pdrinex.read_nav(NAV2_GPS, engine="python")["epoch"].dtype == "datetime64[ns]"
+    assert pdrinex.read_sp3(DATA / "orbits.sp3")["epoch"].dtype == "datetime64[ns]"
+
+
 @pytest.mark.parametrize("make_file, body", [
     (rinex3_obs_file, [EPOCH3[:-1] + "1", "G01" + obs_line(1) + "  1.x",
                        "> garbage epoch line"]),
@@ -211,7 +246,7 @@ def test_rinex2_nav_matches_cpp(path, system):
     py = pdrinex.read_nav(path, engine="python")
     assert list(py["satellite"]) == list(cpp["satellite"])
     assert all(s[0] == system for s in py["satellite"])
-    assert (py["epoch"].astype("datetime64[ns]") == cpp["epoch"]).all()
+    pd.testing.assert_series_equal(py["epoch"], cpp["epoch"])
     for text, floats in zip(py["ephemeris"], cpp["ephemeris"]):
         as_float = [float(v.replace("D", "E")) if v else math.nan for v in text]
         assert as_float == pytest.approx(floats, nan_ok=True)
